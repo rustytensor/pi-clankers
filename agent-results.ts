@@ -21,6 +21,8 @@ export interface AgentResultSelector { id: string; runId?: string; memberRunId?:
 export type AgentResultLookup = { status: 'found'; result: AgentResult } | { status: 'unavailable'; reason: string } | { status: 'ambiguous'; selectors: { id: string; runId: string; memberRunId: string }[] };
 const validators = new Map<string, ValidateFunction>();
 const immutableLedgers = new WeakSet<object>();
+// Only private, deeply frozen record copies get a cached serialized size.
+const retainedBytes = new WeakMap<AgentResult, number>();
 export function isImmutableAgentResultLedger(value: object): boolean { return immutableLedgers.has(value); }
 function freezeResultData(value: unknown): void {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
@@ -179,10 +181,16 @@ export function retainAgentResult(ledger: AgentResultLedger | undefined, result:
     retained.final_message = preview.text; retained.omitted_chars = preview.omitted; retained.full_available = false;
   }
   const records = [...(ledger?.records ?? []).filter(r => !(r.run_id === retained.run_id && r.member_run_id === retained.member_run_id)), retained].slice(-AGENT_RESULT_LIMITS.records);
-  let sizes = records.map(r => Buffer.byteLength(JSON.stringify(r)));
-  let total = sizes.reduce((a, b) => a + b, 0);
-  while (total > AGENT_RESULT_LIMITS.totalBytes && records.length) { total -= sizes.shift()!; records.shift(); }
-  const next: AgentResultLedger = { schema_version: 1, records };
+  freezeResultData(retained);
+  retainedBytes.set(retained, Buffer.byteLength(JSON.stringify(retained)));
+  let first = records.length, bytes = 0;
+  while (first > 0) {
+    const record = records[first - 1]!;
+    bytes += retainedBytes.get(record) ?? Buffer.byteLength(JSON.stringify(record));
+    if (bytes > AGENT_RESULT_LIMITS.totalBytes) break;
+    first--;
+  }
+  const next: AgentResultLedger = { schema_version: 1, records: records.slice(first) };
   freezeResultData(next); immutableLedgers.add(next);
   return next;
 }
@@ -190,6 +198,7 @@ export function restoreAgentResults(value: unknown): AgentResultLedger {
   let ledger: AgentResultLedger = { schema_version: 1, records: [] };
   if (!value || typeof value !== 'object' || (value as AgentResultLedger).schema_version !== 1 || !Array.isArray((value as AgentResultLedger).records)) return ledger;
   const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+  const historicalWarning = 'Historical stored observations; not independently verified.';
   const metric = (v: unknown): v is number | null => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
   const strings = (v: unknown, count: number, max: number): v is string[] => Array.isArray(v) && v.length <= count && v.every(item => text(item, max));
   for (const raw of (value as AgentResultLedger).records.slice(-AGENT_RESULT_LIMITS.records)) {
@@ -219,7 +228,7 @@ export function restoreAgentResults(value: unknown): AgentResultLedger {
         agent_id: r.agent_id, task_id: r.task_id, run_id: r.run_id, member_run_id: r.member_run_id, pi_session_id: r.pi_session_id,
         state: r.state, stop_reason: r.stop_reason, model: r.model, final_message: r.final_message, final_message_chars: r.final_message_chars,
         full_available: r.full_available, omitted_chars: r.omitted_chars, files_changed: [...r.files_changed], files_outside_allowed: r.files_outside_allowed === null ? null : [...r.files_outside_allowed],
-        evidence_complete: false, evidence_reasons: [...r.evidence_reasons.slice(0, 31), 'Historical stored observations; not independently verified.'],
+        evidence_complete: false, evidence_reasons: [...r.evidence_reasons.filter(reason => reason !== historicalWarning).slice(0, 31), historicalWarning],
         tokens: { input: r.tokens.input, output: r.tokens.output, cache_read: r.tokens.cache_read, cache_write: r.tokens.cache_write }, context_percent: r.context_percent, elapsed_seconds: r.elapsed_seconds,
         validation: { status: r.validation.status, errors: [...r.validation.errors] }, result: checkedResult, result_available: r.result_available, result_omitted: false,
         historical: true, notice: 'unavailable',

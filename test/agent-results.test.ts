@@ -53,6 +53,7 @@ test('exact text, bounded head/tail preview and historical exact selection', asy
   assert.equal(lookupAgentResult(ledger, { id: 'a', runId: 'run-1', memberRunId: 'run-2' }).status, 'unavailable');
   assert.equal(lookupAgentResults(ledger, ['a', 'missing'], { runId: 'run-2' })[1].status, 'unavailable');
   const restored = restoreAgentResults({ schema_version: 1, records: [{ ...record(A), sessionFile: '/PRIVATE_LOCATOR', cwd: '/PRIVATE_CWD', privateKey: 'PRIVATE_SENTINEL' }] });
+  assert.deepEqual(restoreAgentResults(restored), restored, 'restarting again must not duplicate evidence warnings');
   const historical = found(restored, 'run-1', true);
   assert.equal(historical.final_message, A); assert.equal(historical.historical, true);
   assert.equal(historical.notice, 'unavailable'); assert.equal(historical.evidence_complete, false);
@@ -67,6 +68,16 @@ test('exact text, bounded head/tail preview and historical exact selection', asy
     const response = await control.execute({ action: 'agents.result', id: 'a', runId: 'run-1', full: true });
     assert.deepEqual(response.data, { status: 'found', result: found(restored, 'run-1', true) });
   } finally { control.dispose(); }
+});
+
+test('retention evicts by serialized bytes and counts only the replacement for a run', () => {
+  const message = 'é'.repeat(512 * 1024); // 1 MiB in UTF-8, plus record metadata
+  let ledger: AgentResultLedger | undefined;
+  for (let i = 0; i < 8; i++) ledger = retainAgentResult(ledger, record(message, String(i)));
+  assert.deepEqual(ledger!.records.map(r => r.run_id), ['1', '2', '3', '4', '5', '6', '7']);
+  ledger = retainAgentResult(ledger, record('short', '1'));
+  ledger = retainAgentResult(ledger, record(message, '8'));
+  assert.deepEqual(ledger.records.map(r => r.run_id), ['2', '3', '4', '5', '6', '7', '1', '8']);
 });
 
 test('ordinary required boolean schema checks parsed result without coercing raw output', () => {

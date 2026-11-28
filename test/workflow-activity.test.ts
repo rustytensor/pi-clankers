@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdirSync, mkdtempSync, writeFileSync, lstatSync, realpathSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, lstatSync, realpathSync, existsSync } from 'node:fs';
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTrustedCodingWorkflowExample } from '../workflow-coding-example.js';
@@ -135,11 +135,12 @@ function guardFixture(path: string, root: string): void {
   }
   if (existsSync(full) && lstatSync(full).isFile()) assert.equal(lstatSync(full).nlink, 1);
 }
-test('real workflow approval phase/full repeat lineage comes from compact closure, never approval inspection', async () => {
+test('real workflow approval phase/full repeat lineage comes from compact closure, never approval inspection', async t => {
   const fixtureParent = dirname(fileURLToPath(import.meta.url));
   guardFixture(join(fixtureParent, 'activity-fixture-'), fixtureParent);
   const scratch = mkdtempSync(join(fixtureParent, 'activity-fixture-'));
   guardFixture(scratch, fixtureParent);
+  t.after(() => { guardFixture(scratch, fixtureParent); rmSync(scratch, { recursive: true }); });
   const projectRoot = join(scratch, 'project'), stagingParent = join(scratch, 'stage');
   guardFixture(projectRoot, scratch); mkdirSync(projectRoot); guardFixture(stagingParent, scratch); mkdirSync(stagingParent);
   const example = buildTrustedCodingWorkflowExample({ projectRoot, stagingParent, model: 'fake/model' });

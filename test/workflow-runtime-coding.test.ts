@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import test, { type TestContext } from 'node:test';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -8,7 +8,7 @@ import { createClankersStateContainer } from '../state.js';
 import { createWorkflowService } from '../workflow-runtime.js';
 import { approvalRequestHash, createCodingApprovalRequest } from '../workflow-coding.js';
 import { workflowHash } from '../workflow-model.js';
-import type { WorkflowDefinition, WorkflowNativePort, WorkflowNativeRequest, WorkflowSchema } from '../workflow-model.js';
+import type { WorkflowDefinition, WorkflowNativePort, WorkflowNativeRequest, WorkflowSchema, WorkflowServiceOptions } from '../workflow-model.js';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const str = (n = 256): WorkflowSchema => ({ type: 'string', maxLength: n });
@@ -16,6 +16,205 @@ const bool: WorkflowSchema = { type: 'boolean' };
 const arr = (item: WorkflowSchema): WorkflowSchema => ({ type: 'array', maxItems: 8, items: item });
 const obj = (properties: Record<string, WorkflowSchema>): WorkflowSchema => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 async function turns(n = 12) { for (let i = 0; i < n; i++) await new Promise<void>(resolve => setImmediate(resolve)); }
+
+async function codingAdmissionHarness(t: TestContext, options: Pick<WorkflowServiceOptions, 'maxAdmissions' | 'now' | 'recovery'> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'wf-coding-admissions-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'project'), staging = join(dir, 'staging');
+  mkdirSync(root); mkdirSync(staging);
+  writeFileSync(join(root, 'a.txt'), 'old\n');
+  const worker = { id: 'worker', label: 'Worker', source: 'builtin' as const, prompt: 'Worker', model: 'fake/model' };
+  const reviewer = { ...worker, id: 'reviewer', label: 'Reviewer' };
+  const policy = { version: 3 as const, capabilities: ['investigate', 'stage-write'] as const,
+    identity: { parentRunId: 'parent', taskId: 'task', attemptNo: 1, rootAgentId: worker.id, workerAgentId: worker.id, model: worker.model },
+    scope: { task: 'read or stage a.txt', writablePaths: ['a.txt'], baseline: { projectRootId: root, stateHash: sha('old\n') }, manifest: [{ path: 'a.txt', text: 'old\n', bytes: 4, sha256: sha('old\n') }] }, reviewRequired: false };
+  const investigate = { id: 'read', kind: 'coding' as const, dependsOn: [], inputs: {}, outputSchema: obj({}), coding: { operation: 'investigate' as const, policy } };
+  const write = { id: 'write', kind: 'coding' as const, dependsOn: [], inputs: {}, outputSchema: obj({ candidateHash: str(), changedPaths: arr(str()) }), coding: { operation: 'stage-write' as const, policy } };
+  const hold = { id: 'hold', kind: 'native' as const, dependsOn: [], inputs: {}, agentId: worker.id, prompt: 'Hold permit', outputSchema: obj({}) };
+  const profile = { id: 'unit', executable: process.execPath, argv: ['-e', 'process.exit(0)'], cwd: 'checks', env: {}, timeoutMs: 10000, allowGeneratedOutputs: false as const };
+  mkdirSync(join(root, 'checks'));
+  writeFileSync(join(root, 'checks/input.txt'), 'check input\n');
+  const applyPolicy = { ...policy, capabilities: ['stage-write', 'check', 'review', 'apply'], identity: { ...policy.identity, rootAgentId: reviewer.id }, reviewRequired: true, scope: { ...policy.scope, readonlyPaths: ['checks/input.txt'] }, checkProfiles: [{ ...profile, profileHash: workflowHash(profile) }] };
+  const definitions: WorkflowDefinition[] = [
+    { id: 'holder', version: 2, label: 'Holder', inputSchema: obj({}), steps: [hold] },
+    { id: 'investigation', version: 3, label: 'Investigation', inputSchema: obj({}), steps: [investigate] },
+    { id: 'writer', version: 3, label: 'Writer', inputSchema: obj({}), steps: [write] },
+    { id: 'two-reads', version: 3, label: 'Two reads', inputSchema: obj({}), steps: [investigate, { ...investigate, id: 'second', dependsOn: ['read'] }] },
+    { id: 'application', version: 3, label: 'Application', inputSchema: obj({}), steps: [
+      { ...write, coding: { ...write.coding, policy: applyPolicy } },
+      { id: 'check', kind: 'coding', dependsOn: ['write'], inputs: {}, outputSchema: obj({ passed: bool, profileId: str(), candidateHash: str() }), coding: { operation: 'check', checkProfileId: profile.id, policy: applyPolicy } },
+      { id: 'review', kind: 'coding', dependsOn: ['check'], inputs: {}, outputSchema: obj({ passed: bool, candidateHash: str(), reviewer: str(), findings: arr(obj({})) }), coding: { operation: 'review', policy: applyPolicy } },
+      { id: 'apply', kind: 'coding', dependsOn: ['review'], inputs: {}, outputSchema: obj({ status: str(), candidateHash: str(), appliedPaths: arr(str()), rejectedPaths: arr(str()), diagnostics: arr(str()), outcomeHash: str() }), coding: { operation: 'apply', policy: applyPolicy } },
+      { ...hold, dependsOn: ['review'] },
+    ] },
+  ];
+  let release!: () => void, entered!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const nativeStarted = new Promise<void>(resolve => { entered = resolve; });
+  const calls: string[] = [];
+  const port: WorkflowNativePort = { preflight() {}, async execute(req) {
+    calls.push(req.coding?.operation ?? 'native');
+    const identity = { runId: `native-${calls.length}`, taskId: `task-${calls.length}` };
+    req.onIdentity(identity);
+    if (!req.coding) { entered(); await held; }
+    if (req.coding?.operation === 'stage-write') req.coding.write('a.txt', 'new\n');
+    const text = req.coding?.operation === 'review' ? JSON.stringify({ verdict: 'pass', findings: [] }) : '{}';
+    return { status: 'completed', text, cleanupSettled: true, identity };
+  } };
+  const container = createClankersStateContainer({ agentDefinitions: { worker, reviewer } });
+  let nextId = 0;
+  const service = createWorkflowService(container, port, { ...options, idFactory: () => `run-${++nextId}`, coding: { projectRoot: root, stagingParent: staging, checkProfiles: { [profile.id]: { id: profile.id, executable: profile.executable, argv: profile.argv, cwd: profile.cwd, env: profile.env, timeoutMs: profile.timeoutMs, outputBytes: 65536, generatedOutputs: [] } } } });
+  t.after(async () => { release(); try { await service.drain(); } finally { service.dispose(); } });
+  for (const definition of definitions) {
+    const result = await service.execute({ action: 'workflows.define', definition });
+    assert(result.ok, result.error);
+  }
+  const start = async (definitionId: string, signal?: AbortSignal) => {
+    const result = await service.execute({ action: 'workflows.start', definitionId, inputs: {}, concurrency: 1 }, signal);
+    assert(result.ok, result.error);
+    await turns(1);
+    return result.view!.workflowRunId;
+  };
+  return { service, calls, start, release, nativeStarted, container, port, root };
+}
+
+test('coding investigation stays queued under contention and launches once after release', async t => {
+  const { service, calls, start, release } = await codingAdmissionHarness(t);
+  await start('holder');
+  const id = await start('investigation');
+  assert.deepEqual(calls, ['native']);
+  const waiting = service.get(id)!;
+  release(); await service.drain();
+  assert.deepEqual(calls, ['native', 'investigate']);
+  assert.equal(waiting.steps[0].units[0].status, 'queued');
+  assert.equal(waiting.admissions, 0);
+  assert.equal(service.get(id)!.status, 'completed');
+  assert.equal(service.get(id)!.admissions, 1);
+});
+
+for (const decision of ['launch', 'cancel', 'revoke'] as const) {
+  test(`coding grant under contention: ${decision}`, async t => {
+    const { service, calls, start, release } = await codingAdmissionHarness(t, { maxAdmissions: 2 });
+    await start('holder');
+    const id = await start('writer');
+    const [approval] = service.approvals.inspect();
+    assert.equal(approval?.status, 'pending', 'request approval even while full');
+    const humanReview = approval.request.humanReview as { limits: { corrections: { admissionLimit: number } } };
+    assert.equal(humanReview.limits.corrections.admissionLimit, 2);
+    const grant = service.approvals.grantFingerprint(approval.id, approval.requestHash);
+    await turns(1);
+    assert.deepEqual(calls, ['native']);
+    assert.equal(service.get(id)!.admissions, 0);
+    assert.equal(service.approvals.inspect(approval.id)[0].consumed, false);
+    assert.equal(service.get(id)!.steps[0].units[0].coding!.consumedApprovalId, undefined);
+    if (decision === 'cancel') {
+      const result = await service.execute({ action: 'workflows.cancel', workflowRunId: id });
+      assert(result.ok, result.error);
+      assert.equal(service.get(id)!.status, 'cancelled');
+    } else if (decision === 'revoke') {
+      service.approvals.revoke(grant.id, grant);
+      await turns(1);
+      assert.equal(service.get(id)!.status, 'failed');
+      assert.match(service.get(id)!.steps[0].units[0].error!, /approval revoked/);
+    }
+    release(); await service.drain();
+    assert.deepEqual(calls, decision === 'launch' ? ['native', 'stage-write'] : ['native']);
+    const run = service.get(id)!;
+    assert.equal(run.status, decision === 'launch' ? 'completed' : decision === 'cancel' ? 'cancelled' : 'failed');
+    assert.equal(run.admissions, decision === 'launch' ? 1 : 0);
+    assert.equal(run.cleanupSettled, true);
+  });
+}
+
+test('coding operations stop at the configured family admission limit', async t => {
+  const { service, calls, start } = await codingAdmissionHarness(t, { maxAdmissions: 1 });
+  const id = await start('two-reads');
+  await service.drain();
+  assert.deepEqual(calls, ['investigate']);
+  const run = service.get(id)!;
+  assert.equal(run.admissions, 1);
+  assert.equal(run.status, 'failed');
+  assert.equal(run.cleanupSettled, true);
+  assert.match(run.steps[1].units[0].error!, /admission budget exhausted/);
+});
+
+test('budget exhaustion at an application gate preserves destination and releases its lease', { timeout: 15000 }, async t => {
+  const { service, calls, start, release, nativeStarted, root } = await codingAdmissionHarness(t, { maxAdmissions: 4 });
+  const id = await start('application');
+  const [implementation] = service.approvals.inspect();
+  service.approvals.grantFingerprint(implementation.id, implementation.requestHash);
+  await nativeStarted;
+  assert.deepEqual(calls, ['stage-write', 'review', 'native']);
+  const application = service.approvals.inspect().find(record => record.kind === 'application')!;
+  assert.equal(application.status, 'pending');
+  release(); await service.drain();
+  const run = service.get(id)!;
+  assert.equal(run.admissions, 4);
+  assert.equal(run.status, 'failed');
+  assert.equal(run.cleanupSettled, true);
+  assert.match(run.steps[3].units[0].error!, /admission budget exhausted/);
+  const [decision] = service.approvals.inspect(application.id);
+  assert.equal(decision.status, 'invalidated');
+  assert.equal(decision.consumed, false);
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'old\n');
+  const next = await start('writer');
+  const grant = service.approvals.inspect().find(record => record.status === 'pending')!;
+  service.approvals.grantFingerprint(grant.id, grant.requestHash);
+  await service.drain();
+  assert.equal(service.get(next)!.status, 'completed', 'another run can claim the released destination lease');
+});
+
+function codingRecoveryPort(): NonNullable<WorkflowServiceOptions['recovery']> {
+  const owner = { bootId: 'boot', pid: 123, startTimeTicks: '1', writerSessionId: 'writer', generation: 'generation' };
+  return { enabled: true, durablePort: {
+    ensureWriter: () => owner,
+    inspectOwner: () => ({ snapshotFile: 'snapshot', lockDir: 'lock', claimDir: 'claim', owner, ownerValid: true, claimPresent: false }),
+    inspectPreviousOwner: () => 'dead',
+  } };
+}
+
+test('recovery planning blocks a rerun beyond the configured admissions without altering the checkpoint', async t => {
+  const recovery = codingRecoveryPort();
+  const { start, container, port } = await codingAdmissionHarness(t, { recovery });
+  const id = await start('holder');
+  const restored = createWorkflowService(createClankersStateContainer(container.snapshot()), port, { recovery, maxAdmissions: 1 });
+  t.after(() => restored.dispose());
+  const reply = await restored.recovery!.prepare(id, { rerunUnitIds: ['hold:0'] });
+  assert(reply.ok, reply.error);
+  const assessment = reply.assessment as { blocked: string[]; plan: { status: string }; budget: { maxAdmissions: number; remainingAdmissions: number } };
+  assert.equal(assessment.plan.status, 'blocked');
+  assert(assessment.blocked.includes('selection-exceeds-remaining-admission-budget'));
+  assert.equal(assessment.budget.maxAdmissions, 1);
+  assert.equal(assessment.budget.remainingAdmissions, 0);
+  const source = restored.get(id)!;
+  assert.equal(source.recovery!.budget.maxAdmissions, 256);
+  assert.equal(source.recovery!.budget.usedAdmissions, 1);
+  assert.equal(source.supersededBy, undefined);
+  assert.equal(restored.list().length, 1);
+});
+
+test('cancellation in the recovery intent clock spends no coding admission', async t => {
+  const caller = new AbortController();
+  let armed = false;
+  const { service, calls, start } = await codingAdmissionHarness(t, {
+    now: () => { if (armed) { armed = false; caller.abort(); } return new Date(0); },
+    recovery: codingRecoveryPort(),
+  });
+  service.subscribe(() => {
+    if (!caller.signal.aborted && service.get('run-1')?.steps[0].units[0]?.status === 'queued') armed = true;
+  });
+  const id = await start('investigation', caller.signal);
+  await service.drain();
+  assert.equal(caller.signal.aborted, true);
+  assert.deepEqual(calls, []);
+  const run = service.get(id)!;
+  assert.equal(run.status, 'cancelled');
+  assert.equal(run.steps[0].units[0].status, 'cancelled');
+  assert.equal(run.admissions, 0);
+  assert.equal(run.recovery!.budget.usedAdmissions, 0);
+  assert.deepEqual(run.recovery!.operations, []);
+  assert.equal(run.cleanupSettled, true);
+});
 
 test('v3 coding waits for trusted grants, stages real files, checks, reviews and applies exact candidate', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wf-coding-root-'));

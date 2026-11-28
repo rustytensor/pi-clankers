@@ -348,7 +348,7 @@ function nativeHarness(options: { failDispose?: boolean } = {}) {
     tasks: { task: { id: 'task', title: 'not-an-activity-label', status: 'running', updatedAt: stamp } } });
   let listener: ((e: any) => void) | undefined, resolve!: () => void, disposeCalls = 0;
   const completion = new Promise<void>(done => { resolve = done; });
-  const session: any = { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'done' }] }],
+  const session: any = { extensionRunner: { emit: async () => {} }, messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'done' }] }],
     subscribe(cb: (e: any) => void) { listener = cb; return () => { listener = undefined; }; }, bindExtensions: async () => {},
     async prompt(_task: string, opts: any) { assert.deepEqual(Object.keys(opts), ['source']); await completion; },
     dispose() { disposeCalls++; if (options.failDispose) throw new Error('dispose uncertainty'); }, abort: async () => {} };
@@ -422,7 +422,7 @@ test('team owner queues workers, never guesses an active leader; actual leader s
   n.h.internals.setSessionFactory(async (_sdk: unknown, def: any) => {
     let listener: ((e: any) => void) | undefined, finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
-    const session = { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'ok' }] }],
+    const session = { extensionRunner: { emit: async () => {} }, messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'ok' }] }],
       subscribe(cb: (e: any) => void) { listener = cb; return () => { listener = undefined; }; }, bindExtensions: async () => {},
       async prompt(_task: string, opts: any) { assert.deepEqual(opts, { source: 'extension' }); listener?.({ type: 'agent_start' }); await done; listener?.({ type: 'agent_end' }); },
       dispose() { disposed++; }, abort: async () => {} };

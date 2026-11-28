@@ -130,7 +130,19 @@ test('native lower admission cap rejects further units without granting refunds'
   const two = validateWorkflowDefinition({ ...definition, steps: [definition.steps[0], { ...definition.steps[0], id: 'second' }] });
   assert.equal((await h.service.execute({ action: 'workflows.define', definition: two })).ok, true);
   const result = await start(h); assert.equal(result.ok, true); await h.service.drain();
-  assert.equal(h.calls(), 1); assert.equal(h.service.get(result.view!.workflowRunId)!.admissions, 1); assert.equal(h.service.get(result.view!.workflowRunId)!.status, 'failed'); h.service.dispose();
+  const workflowRunId = result.view!.workflowRunId;
+  const source = h.service.get(workflowRunId)!;
+  assert.equal(h.calls(), 1); assert.equal(source.admissions, 1); assert.equal(source.status, 'failed'); assert.equal(source.cleanupSettled, true);
+  const retry = await h.service.execute({ action: 'workflows.retry', workflowRunId });
+  await h.service.drain();
+  try {
+    assert.equal(retry.ok, false);
+    assert.match(retry.error!, /family budget/);
+    assert.equal(h.service.list().length, 1);
+    assert.deepEqual(h.service.get(workflowRunId), source);
+    assert.equal(h.service.get(workflowRunId)!.supersededBy, undefined);
+    assert.equal(h.calls(), 1);
+  } finally { h.service.dispose(); }
   for (const maxAdmissions of [0, 257, 1.5, NaN]) assert.throws(() => harness({ maxAdmissions }), /cap/);
 });
 test('prepared same persistence manager requires acquisition before construction, never rehydrates or auto releases', () => {

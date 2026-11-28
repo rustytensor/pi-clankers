@@ -451,8 +451,8 @@ test('deadline discovery follows canonical eligibility: unknown cleanup, duplica
   const done = success('done');
   const uncertain = { ...done, members: done.members.map(m => ({ ...m, cleanup: 'unknown' as const })) };
   const conflict = { ...success('conflict'), members: done.members.map(m => ({ ...m, parentRunId: 'conflict', memberRunId: 'conflict-m' })) };
-  for (const rows of [[uncertain], [done, conflict], [run('history', 'completed', false)], [success('expired', 94_999)],
-    [{ ...done, endedAt: 'invalid' }]]) {
+  for (const rows of [[uncertain], [done, conflict], [run('history', 'completed', false)], [success('expired', 95_000)],
+    [success('future', 100_001)], [{ ...done, endedAt: 'invalid' }]]) {
     const f = fixture(rows); assert.equal(f.clock.jobs.size, 0); const pulls = f.native.reads;
     f.clock.advance(10_000); assert.equal(f.native.reads, pulls); f.controller.dispose();
   }
@@ -474,10 +474,32 @@ test('success calendar respects native run cap but includes visible successes ou
   f.clock.advance(1500); assert.equal(f.oracle().moreRuns, 0); assert.deepEqual(f.pulls(), pulls); f.c.dispose();
 });
 
-test('same-deadline success batch expires with exactly ONE cached projection and cannot revive on later source refresh', () => {
-  const f = expiryFixture([run('live'), success('a'), success('b')]); const pulls = f.pulls(), before = f.scans;
-  f.clock.advance(4999); assert.equal(f.scans, before); f.clock.advance(1);
-  assert.equal(f.scans - before, 3); assert.equal(f.oracle().moreRuns, 0); assert.deepEqual(f.pulls(), pulls);
+test('same-deadline native and workflow successes expire together before a later native success', () => {
+  const done: WorkflowActivityRun = { ...workflow(), status: 'completed', cleanup: 'settled',
+    updatedAt: new Date(99_000).toISOString(), units: [] };
+  const f = expiryFixture([run('live'), success('later'), success('early', 99_000)], [done]);
+  const pulls = f.pulls(), before = f.scans;
+  assert.equal(f.oracle().moreRuns, 3);
+  f.clock.advance(3999); assert.equal(f.scans, before); f.clock.advance(1);
+  assert.equal(f.scans - before, 3); assert.equal(f.oracle().moreRuns, 1); assert.deepEqual(f.pulls(), pulls);
+  f.clock.advance(1000); assert.equal(f.oracle().moreRuns, 0); assert.deepEqual(f.pulls(), pulls);
   f.native.emit(); f.clock.advance(50); assert.equal(f.oracle().moreRuns, 0);
   const scans = f.scans; f.clock.advance(10_000); assert.equal(f.scans, scans); f.c.dispose();
+});
+
+test('only the displayed workflow schedules a deadline after an exact native join', () => {
+  const completed = success('linked');
+  const row = workflow();
+  const unit = { ...row.units[0]!, status: 'completed', cleanup: 'settled' as const,
+    nativeRunId: completed.members[0]!.memberRunId, nativeTaskId: 'linked-task' };
+  const linked = { ...completed, members: [{ ...completed.members[0]!, taskId: unit.nativeTaskId, lineage: unit, taskLineage: unit }] };
+  const done: WorkflowActivityRun = { ...row, status: 'completed', cleanup: 'settled',
+    updatedAt: new Date(98_250).toISOString(), units: [unit] };
+  const f = expiryFixture([run('live'), linked], [done]);
+  const pulls = f.pulls();
+  assert.equal(f.oracle().moreRuns, 1);
+  f.clock.advance(3250); assert.equal(f.oracle().moreRuns, 0);
+  const scans = f.scans;
+  f.clock.advance(2000); assert.equal(f.scans, scans); assert.deepEqual(f.pulls(), pulls);
+  f.c.dispose();
 });

@@ -392,7 +392,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
       workflowAssert(op.dependencyHash === recoveryDependencyHash(run, spec, unit) && op.policyHash === recoveryOperationPolicyHash(run, spec), 'Recovery checkpoint operation binding mismatch');
     }
   };
-  const recoveryAdmissionIntent = (run: WorkflowRun, spec: WorkflowStep, unit: WorkflowUnit, kind: RecoveryOperationKind) => {
+  const recoveryAdmissionIntent = (run: WorkflowRun, spec: WorkflowStep, unit: WorkflowUnit, kind: RecoveryOperationKind, recordedAt?: string) => {
     if (!recoveryEnabled || !run.recovery) return undefined;
     workflowAssert(kind === 'native' || kind === 'check' || kind === 'review' || kind === 'application-gate', 'Unsupported recovery admission kind');
     assertSelectedUnit(run, unit);
@@ -405,7 +405,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
     }
     const opId = `${run.workflowRunId}:${unit.id}:${kind}:${run.recovery.sequence}`;
     const context = workflowStepContext(run, spec.id);
-    const result = appendRecoveryIntent(run.recovery, { kind, id: opId, stepId: spec.id, unitId: unit.id, ...(context.iteration?.id ? { iterationId: context.iteration.id } : {}), inputHash: unit.inputHash, dependencyHash: recoveryDependencyHash(run, spec, unit), policyHash: recoveryOperationPolicyHash(run, spec), paths: [], preimage: null, postimage: null, intent: { recordedAt: now().toISOString() } });
+    const result = appendRecoveryIntent(run.recovery, { kind, id: opId, stepId: spec.id, unitId: unit.id, ...(context.iteration?.id ? { iterationId: context.iteration.id } : {}), inputHash: unit.inputHash, dependencyHash: recoveryDependencyHash(run, spec, unit), policyHash: recoveryOperationPolicyHash(run, spec), paths: [], preimage: null, postimage: null, intent: { recordedAt: recordedAt ?? now().toISOString() } });
     workflowAssert(result.ok, 'Recovery intent validation failed'); run.recovery = result.value; run.recovery.budget.correctionsUsed = recoveryWriterUsage(state.runs, run, true).correctionsUsed; return opId;
   };
   const recoveryAdmissionResult = (run: WorkflowRun, opId: string | undefined, status: RecoveryResultStatus, cleanup: 'settled' | 'uncertain' | 'not-required', evidence?: unknown) => {
@@ -775,6 +775,8 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
     }
     return agents;
   };
+  // Approval gates publish a running phase, but do not own a permit until admission.
+  const waitingCodingGate = (run: WorkflowRun, unit: WorkflowUnit) => unit.status === 'running' && unit.cleanupSettled && !!unit.coding && !active.has(`${run.workflowRunId}/${unit.id}`);
   const cancelRun = (run: WorkflowRun) => {
     liveRecoveryPlans.delete(run.workflowRunId);
     // Selection is durable history, but this inert child has no admitted effects to settle.
@@ -792,7 +794,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
     if (terminal(run) && run.cleanupSettled) return;
     run.status = 'cancelling'; stamp(run);
     for (const { spec, step } of workflowStepEntries(run)) {
-      for (const unit of step.units) if (unit.status === 'queued' || (unit.status === 'running' && unit.cleanupSettled && unit.coding?.approvalStatus === 'pending' && !active.has(`${run.workflowRunId}/${unit.id}`))) { unit.status = 'cancelled'; unit.cleanupSettled = true; }
+      for (const unit of step.units) if (unit.status === 'queued' || waitingCodingGate(run, unit)) { unit.status = 'cancelled'; unit.cleanupSettled = true; }
       if (step.status === 'queued' || (spec.kind === 'repeat' && step.status === 'running')) { step.status = 'cancelled'; if (run.definition.version === 2 || run.definition.version === 3) { step.skipReason = 'cancelled'; if (spec.kind === 'repeat') step.termination = 'cancelled'; } else step.output = { status: 'cancelled', error: 'Workflow cancellation before admission' }; }
       else if (step.units.length) outputStep(spec, step);
     }
@@ -966,6 +968,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
   };
   const runActiveCount = (run: WorkflowRun) => [...active.values()].filter(a => a.run === run).length;
   const globalCap = () => Math.min(32, ...state.runs.filter(r => !terminal(r) || !r.cleanupSettled).map(r => r.concurrency));
+  const hasCapacity = (run: WorkflowRun) => active.size < globalCap() && runActiveCount(run) < run.concurrency;
   const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
   const codingKey = (run: WorkflowRun) => run.workflowRunId;
   const latestCodingSession = (run: WorkflowRun) => codingWorkspaces.get(codingKey(run));
@@ -1053,47 +1056,89 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
     const writablePaths = carry?.remainingPaths ?? cfg?.writablePaths ?? policy.scope.writablePaths;
     const sealedToolPolicyHash = workflowHash({ capabilities: policy.capabilities, writablePaths, readonlyPaths: policy.scope.readonlyPaths ?? [], protectedPaths: policy.scope.protectedPaths ?? [] });
     const checkProfilesForReview = () => (policy.checkProfiles ?? []).map(p => ({ id: p.id, executable: p.executable, argv: p.argv, cwd: p.cwd, env: p.env ?? {}, timeoutMs: p.timeoutMs, outputBytes: resolveCodingBounds(policy).maxOutputBytes, profileHash: p.profileHash, allowGeneratedOutputs: false as const }));
-    const approvalPayload = (kind: 'implementation' | 'application', baseline: ReturnType<typeof captureCodingBaseline>, application?: unknown) => freezeWorkflowData({ summary: `${kind} approval for ${op} ${run.workflowRunId}`, workflow: { workflowRunId: run.workflowRunId, parentRunId: policy.identity.parentRunId, taskId: policy.identity.taskId, attemptNo: run.attemptNo, operation: op, task: policy.scope.task }, trust: { projectRoot: cfg!.projectRoot, stagingParent: cfg!.stagingParent, writablePaths, inputPaths, networkSandbox: 'none' as const, warning: 'No network sandbox is provided by the workflow runtime; approval relies on deterministic local checks and sealed coding tools.' }, agent: { rootAgentId: policy.identity.rootAgentId, workerAgentId: policy.identity.workerAgentId, model: policy.identity.model, sealedToolPolicyHash, effectivePolicyHash: codingPolicyHash(policy) }, limits: { bounds: resolveCodingBounds(policy), corrections: { maxIterations: resolveCodingBounds(policy).maxIterations, admissionLimit: WORKFLOW_LIMITS.admissions } }, baseline, checkProfiles: checkProfilesForReview(), ...(application !== undefined ? { application } : {}), disclosures: ['Payload is bounded and JSON-escaped for display.', 'Full retained file contents are addressed by sha256 hashes and stage/workspace locators.', 'Approval is valid only for this exact request fingerprint.'] }, WORKFLOW_LIMITS.promptBytes) as import('./workflow-coding.js').WorkflowCodingHumanReviewPayload;
+    const approvalPayload = (kind: 'implementation' | 'application', baseline: ReturnType<typeof captureCodingBaseline>, application?: unknown) => freezeWorkflowData({ summary: `${kind} approval for ${op} ${run.workflowRunId}`, workflow: { workflowRunId: run.workflowRunId, parentRunId: policy.identity.parentRunId, taskId: policy.identity.taskId, attemptNo: run.attemptNo, operation: op, task: policy.scope.task }, trust: { projectRoot: cfg!.projectRoot, stagingParent: cfg!.stagingParent, writablePaths, inputPaths, networkSandbox: 'none' as const, warning: 'No network sandbox is provided by the workflow runtime; approval relies on deterministic local checks and sealed coding tools.' }, agent: { rootAgentId: policy.identity.rootAgentId, workerAgentId: policy.identity.workerAgentId, model: policy.identity.model, sealedToolPolicyHash, effectivePolicyHash: codingPolicyHash(policy) }, limits: { bounds: resolveCodingBounds(policy), corrections: { maxIterations: resolveCodingBounds(policy).maxIterations, admissionLimit: maxAdmissions } }, baseline, checkProfiles: checkProfilesForReview(), ...(application !== undefined ? { application } : {}), disclosures: ['Payload is bounded and JSON-escaped for display.', 'Full retained file contents are addressed by sha256 hashes and stage/workspace locators.', 'Approval is valid only for this exact request fingerprint.'] }, WORKFLOW_LIMITS.promptBytes) as import('./workflow-coding.js').WorkflowCodingHumanReviewPayload;
     const implementationRequest = (baseline: ReturnType<typeof captureCodingBaseline>) => createCodingApprovalRequest('implementation', policy, { humanReview: approvalPayload('implementation', baseline) });
-    try { authority(run); if (unit.status === 'queued') assertSelectedUnit(run, unit); workflowAssert(cfg?.enabled !== false && cfg?.projectRoot && cfg?.stagingParent, 'Trusted coding host config missing'); workflowAssert(unit.inputHash === hashUnit(run, spec, unit.inputs), 'Materialized dependency/input identity changed'); }
-    catch (error) { unit.status = 'failed'; unit.error = errorText(error); outputStep(spec, step); stamp(run); finishRun(run); persist(); return true; }
-    if (unit.status === 'running' && unit.coding?.approvalStatus === 'pending') {
-      const inspections = approvalRegistry.inspect(unit.coding.approvalId);
-      if (!inspections[0] || inspections[0].status === 'pending') return false;
-      unit.coding.approvalStatus = inspections[0].status;
-      if (inspections[0].status !== 'granted') {
-        if (op === 'apply') latestCodingSession(run)?.workspace?.settle?.();
-        unit.status = 'failed'; unit.error = `Coding approval ${inspections[0].status}`; unit.cleanupSettled = true; outputStep(spec, step); stamp(run); finishRun(run); persist(); return true;
-      }
+    const stillWaiting = () => run.status === 'running' && !settled(unit.status);
+    try {
+      authority(run);
+      if (!stillWaiting()) return false;
+      if (!unit.coding?.approvalId) assertSelectedUnit(run, unit);
+      workflowAssert(cfg?.enabled !== false && cfg?.projectRoot && cfg?.stagingParent, 'Trusted coding host config missing');
+      workflowAssert(unit.inputHash === hashUnit(run, spec, unit.inputs), 'Materialized dependency/input identity changed');
+    } catch (error) {
+      if (!stillWaiting()) return false;
+      unit.status = 'failed'; unit.error = errorText(error); outputStep(spec, step); stamp(run); finishRun(run); persist(); return true;
     }
-    if (unit.status === 'queued') {
-      unit.status = 'running'; unit.cleanupSettled = true; unit.coding = { ...(unit.coding ?? {}), phase: op }; outputStep(spec, step); stamp(run); persist();
-      if (op === 'stage-write' || op === 'apply') {
-        const session = latestCodingSession(run);
-        const reviewedBaseline = op === 'stage-write' ? session?.baseline ?? captureCodingBaseline({ projectRoot: cfg!.projectRoot, inputPaths, writablePaths, limits: policy.bounds }) : session?.baseline;
-        const appCandidate = op === 'apply' && session?.candidateHash && session?.evidence && session?.workspace ? session.workspace.inspect() : undefined;
-        if (op === 'apply') {
-          try {
-            workflowAssert(session?.workspace && session.candidateHash && session.evidence, 'No staged candidate/evidence for apply');
-            assertRuntimeApplyEvidence(run, policy, session.evidence, session.candidateHash);
-            workflowAssert(codingGatesPassed(policy, session.evidence, { candidateHash: session.candidateHash, policyHash: codingPolicyHash(policy), baselineHash: codingBaselineHash(policy), changedPaths: session.workspace.inspect().changedPaths, files: [], bytes: 0, id: session.candidateHash.slice(0, 32), iteration: run.attemptNo }), 'Required checks/review have not passed');
-          } catch (error) { unit.status = 'failed'; unit.error = errorText(error); unit.cleanupSettled = true; outputStep(spec, step); stamp(run); finishRun(run); persist(); return true; }
-        }
-        const appData = appCandidate && session?.candidateHash && session?.evidence && session?.workspace ? { candidate: candidateJson(session.workspace), stats: { totalBytes: appCandidate.totalBytes ?? 0, clippedBytes: appCandidate.clippedBytes ?? 0 }, retained: { stageRoot: session.workspace.stageRoot, candidateHash: session.candidateHash }, evidence: session.evidence, targetBaselineHash: reviewedBaseline?.hash, beforeAfter: appCandidate.files.map(f => ({ path: f.path, beforeHash: f.beforeHash, afterHash: f.afterHash, beforeBytes: f.before?.length ?? 0, afterBytes: f.after?.length ?? 0, preview: f.preview ?? f.after?.toString('utf8') ?? '', clippedBytes: f.clippedBytes ?? 0 })) } : undefined;
-        const req = op === 'stage-write'
-          ? implementationRequest(reviewedBaseline!)
-          : createCodingApprovalRequest('application', policy, appData && reviewedBaseline && session ? { candidateHash: session.candidateHash!, evidenceHash: workflowHash(session.evidence!), targetHash: workflowHash({ baseline: reviewedBaseline.hash, candidate: session.candidateHash, changedPaths: appCandidate!.changedPaths }), humanReview: approvalPayload('application', reviewedBaseline, appData) } : {});
-        const record = approvalRegistry.request(req); unit.coding = { phase: op === 'stage-write' ? 'awaiting-implementation-approval' : 'awaiting-application-approval', approvalId: record.id, approvalStatus: record.status, ...(latestCodingSession(run)?.candidateHash ? { candidateHash: latestCodingSession(run)!.candidateHash } : {}), ...(latestCodingSession(run)?.evidence ? { evidenceHash: workflowHash(latestCodingSession(run)!.evidence!) } : {}), ...(reviewedBaseline ? { baseline: boundedJson(reviewedBaseline) } : {}) }; stamp(run); persist();
-        if (record.status !== 'granted') return true;
+    const session = latestCodingSession(run);
+    const failGate = (diagnostic: string) => {
+      let error = diagnostic;
+      if (op === 'apply' && session?.workspace?.settle) {
+        // Releasing retained leases is cleanup, not an application admission.
+        unit.status = 'running'; unit.cleanupSettled = false;
+        session.effectContext = { run, spec, unit };
+        try { session.workspace.settle(); unit.cleanupSettled = true; }
+        catch (cause) { cleanupUncertain = true; error = errorText(`${diagnostic}; ${errorText(cause)}`); }
+        finally { delete session.effectContext; }
       }
+      unit.status = !unit.cleanupSettled ? 'unverified' : run.status === 'cancelling' ? 'cancelled' : 'failed';
+      unit.error = error; outputStep(spec, step); stamp(run); finishRun(run); persist(); return true;
+    };
+    const approvalId = unit.coding?.approvalId;
+    if (run.admissions >= maxAdmissions) {
+      if (op === 'apply' && runActiveCount(run) > 0) return false;
+      if (approvalId) {
+        approvalRegistry.invalidate(record => record.id === approvalId, 'Workflow family admission budget exhausted');
+        const [approval] = approvalRegistry.inspect(approvalId);
+        if (!stillWaiting()) return false;
+        if (approval) unit.coding!.approvalStatus = approval.status;
+      }
+      return failGate('Workflow family admission budget exhausted');
     }
-    if (active.size >= globalCap() || runActiveCount(run) >= run.concurrency) return false;
-    workflowAssert(run.admissions < WORKFLOW_LIMITS.admissions, 'Workflow family admission budget exhausted');
+    if (approvalId) {
+      const [approval] = approvalRegistry.inspect(approvalId);
+      if (!stillWaiting() || !approval || approval.status === 'pending') return false;
+      unit.coding!.approvalStatus = approval.status;
+      if (approval.status !== 'granted') return failGate(`Coding approval ${approval.status}`);
+    } else if (op === 'stage-write' || op === 'apply') {
+      if (unit.status === 'queued') {
+        unit.status = 'running'; unit.cleanupSettled = true; unit.coding = { ...(unit.coding ?? {}), phase: op }; outputStep(spec, step); stamp(run); persist();
+        if (!stillWaiting()) return true;
+        authority(run);
+        if (!stillWaiting()) return true;
+      }
+      const reviewedBaseline = op === 'stage-write' ? session?.baseline ?? captureCodingBaseline({ projectRoot: cfg!.projectRoot, inputPaths, writablePaths, limits: policy.bounds }) : session?.baseline;
+      const appCandidate = op === 'apply' && session?.candidateHash && session?.evidence && session?.workspace ? session.workspace.inspect() : undefined;
+      if (op === 'apply') {
+        try {
+          workflowAssert(session?.workspace && session.candidateHash && session.evidence, 'No staged candidate/evidence for apply');
+          assertRuntimeApplyEvidence(run, policy, session.evidence, session.candidateHash);
+          workflowAssert(codingGatesPassed(policy, session.evidence, { candidateHash: session.candidateHash, policyHash: codingPolicyHash(policy), baselineHash: codingBaselineHash(policy), changedPaths: session.workspace.inspect().changedPaths, files: [], bytes: 0, id: session.candidateHash.slice(0, 32), iteration: run.attemptNo }), 'Required checks/review have not passed');
+        } catch (error) { unit.status = 'failed'; unit.error = errorText(error); unit.cleanupSettled = true; outputStep(spec, step); stamp(run); finishRun(run); persist(); return true; }
+      }
+      const appData = appCandidate && session?.candidateHash && session?.evidence && session?.workspace ? { candidate: candidateJson(session.workspace), stats: { totalBytes: appCandidate.totalBytes ?? 0, clippedBytes: appCandidate.clippedBytes ?? 0 }, retained: { stageRoot: session.workspace.stageRoot, candidateHash: session.candidateHash }, evidence: session.evidence, targetBaselineHash: reviewedBaseline?.hash, beforeAfter: appCandidate.files.map(f => ({ path: f.path, beforeHash: f.beforeHash, afterHash: f.afterHash, beforeBytes: f.before?.length ?? 0, afterBytes: f.after?.length ?? 0, preview: f.preview ?? f.after?.toString('utf8') ?? '', clippedBytes: f.clippedBytes ?? 0 })) } : undefined;
+      const req = op === 'stage-write'
+        ? implementationRequest(reviewedBaseline!)
+        : createCodingApprovalRequest('application', policy, appData && reviewedBaseline && session ? { candidateHash: session.candidateHash!, evidenceHash: workflowHash(session.evidence!), targetHash: workflowHash({ baseline: reviewedBaseline.hash, candidate: session.candidateHash, changedPaths: appCandidate!.changedPaths }), humanReview: approvalPayload('application', reviewedBaseline, appData) } : {});
+      const record = approvalRegistry.request(req);
+      if (!stillWaiting()) return false;
+      unit.coding = { phase: op === 'stage-write' ? 'awaiting-implementation-approval' : 'awaiting-application-approval', approvalId: record.id, approvalStatus: record.status, ...(session?.candidateHash ? { candidateHash: session.candidateHash } : {}), ...(session?.evidence ? { evidenceHash: workflowHash(session.evidence) } : {}), ...(reviewedBaseline ? { baseline: boundedJson(reviewedBaseline) } : {}) };
+      stamp(run); persist(); return true;
+    }
+    // An executable unit changes to running only once admitted. A granted
+    // gate with no permit stays eligible, without claiming scheduler progress.
+    if (!hasCapacity(run)) return false;
     const controller = new AbortController(); const activeKey = `${run.workflowRunId}/${unit.id}`;
     const poisonJournal = (error: unknown) => { authorityLost = true; unit.status = 'unverified'; unit.cleanupSettled = false; run.cleanupSettled = false; cleanupUncertain = true; controller.abort(); unit.error = errorText(error); refreshActivity(); };
     const journalPersist = () => { try { validateRunRecovery(run); stamp(run); persist(); } catch (error) { poisonJournal(error); throw error; } };
-    const recoveryCodingOpId = recoveryEnabled ? recoveryAdmissionIntent(run, spec, unit, op === 'check' ? 'check' : op === 'review' ? 'review' : op === 'apply' ? 'application-gate' : 'native') : undefined;
+    // Read the host clock before creating the recovery intent; it may synchronously cancel us.
+    const recordedAt = recoveryEnabled ? now().toISOString() : undefined;
+    if (recoveryEnabled) {
+      if (!stillWaiting() || !hasCapacity(run)) return false;
+      pureAuthority(run);
+    }
+    const recoveryCodingOpId = recoveryEnabled ? recoveryAdmissionIntent(run, spec, unit, op === 'check' ? 'check' : op === 'review' ? 'review' : op === 'apply' ? 'application-gate' : 'native', recordedAt) : undefined;
     active.set(activeKey, { run, unit, controller }); run.admissions++; validateRunRecovery(run); run.cleanupSettled = false; unit.cleanupSettled = false;
+    if (unit.status === 'queued') { unit.status = 'running'; unit.coding = { ...(unit.coding ?? {}), phase: op }; outputStep(spec, step); }
     stamp(run); persist();
     let operationBegan = false;
     const operation = Promise.resolve().then(async () => {
@@ -1402,8 +1447,8 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
             if (run.status !== 'running') break;
             for (const unit of step.units) {
               if (run.status !== 'running') break;
-              if (spec.kind === 'coding') { if (unit.status === 'queued' || (unit.status === 'running' && unit.coding?.approvalStatus === 'pending')) progress = launchCoding(run, spec, step, unit) || progress; continue; }
-              if (active.size >= globalCap() || runActiveCount(run) >= run.concurrency) break;
+              if (spec.kind === 'coding') { if (unit.status === 'queued' || waitingCodingGate(run, unit)) progress = launchCoding(run, spec, step, unit) || progress; continue; }
+              if (!hasCapacity(run)) break;
               if (unit.status === 'queued') { launch(run, spec, step, unit); progress = true; }
             }
           }
@@ -1911,7 +1956,9 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
     if (selected.reuseUnitIds.some(id => !units.some(unit => unit.unitId === id && unit.reuseEligible))) blocked.push('selected-reuse-evidence-is-ineligible');
     if (selected.rerunUnitIds.some(id => !plannedNeverAdmitted.some(unit => unit.unitId === id) && !units.some(unit => unit.unitId === id && unit.rerunEligible))) blocked.push('selected-rerun-settlement-is-unverified');
     const budget = checkpoint?.budget ?? { maxAttempts: 3, maxAdmissions: 256, usedAdmissions: run.admissions, correctionsUsed: 0, attemptIds: [run.workflowRunId] };
-    const remainingAdmissions = Math.max(0, budget.maxAdmissions - budget.usedAdmissions), remainingAttempts = Math.max(0, budget.maxAttempts - run.attemptNo);
+    // The v1 checkpoint keeps its schema ceiling; this plan must also obey the host cap.
+    const effectiveMaxAdmissions = Math.min(budget.maxAdmissions, maxAdmissions);
+    const remainingAdmissions = Math.max(0, effectiveMaxAdmissions - budget.usedAdmissions), remainingAttempts = Math.max(0, budget.maxAttempts - run.attemptNo);
     if (remainingAttempts === 0) blocked.push('family-attempt-budget-exhausted');
     if (selected.rerunUnitIds.length > remainingAdmissions) blocked.push('selection-exceeds-remaining-admission-budget');
     const projectedNodeCount = executionAddresses.length;
@@ -1928,7 +1975,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
     const fingerprint = workflowHash(fingerprintProjection);
     if (!transition) recoveryAssessmentChecks = [...recheckWorkspaces];
     const fingerprintParts = workflowJson({ schema, workflowRunId: run.workflowRunId, familyId: run.familyId, attemptNo: run.attemptNo, sourceCPHash: checkpointHash, sourceCPSummary: checkpointSummary, current: { before: currentBefore, after: currentAfter, destination: currentDestination }, selectionHash: workflowHash(selected), unitsHash: workflowHash(units), retainedWorkspaceEvidenceHash: workflowHash(retainedWorkspaceEvidence), plannedNeverAdmittedHash: workflowHash(plannedNeverAdmitted), remainingAdmissions, budget, blocked, plan }, WORKFLOW_LIMITS.aggregateBytes);
-    return workflowJson({ schema, workflowRunId: run.workflowRunId, attemptNo: run.attemptNo, status: run.status, recovered: run.recovered, cleanupSettled: run.cleanupSettled, fingerprint, fingerprintParts, ownerInspection, plan, units, plannedNeverAdmitted, sourceOriginal: { completedUnitIds: sourceCompleted, failedUnitIds: sourceFailed, interruptedUnitIds: sourceInterrupted, status: run.recoveryOriginal?.status ?? null, cleanupSettled: run.recoveryOriginal?.cleanupSettled ?? null }, sourceCheckpoint: { present: !!checkpoint, hash: checkpointHash, summary: checkpointSummary }, current: { before: currentBefore, after: currentAfter, destination: currentDestination, retainedWorkspaceEvidence, observedReceipts }, candidateCarry, dependencyInvalidations: { conservative: true, downstreamInvalidatedUnitIds: units.filter(u => !u.reuseEligible).map(u => u.unitId) }, budget: { maxAttempts: budget.maxAttempts, maxAdmissions: budget.maxAdmissions, usedAdmissions: budget.usedAdmissions, remainingAdmissions, remainingAttempts, correctionsUsed: budget.correctionsUsed ?? 0 }, selections: selected, blocked }, WORKFLOW_LIMITS.aggregateBytes);
+    return workflowJson({ schema, workflowRunId: run.workflowRunId, attemptNo: run.attemptNo, status: run.status, recovered: run.recovered, cleanupSettled: run.cleanupSettled, fingerprint, fingerprintParts, ownerInspection, plan, units, plannedNeverAdmitted, sourceOriginal: { completedUnitIds: sourceCompleted, failedUnitIds: sourceFailed, interruptedUnitIds: sourceInterrupted, status: run.recoveryOriginal?.status ?? null, cleanupSettled: run.recoveryOriginal?.cleanupSettled ?? null }, sourceCheckpoint: { present: !!checkpoint, hash: checkpointHash, summary: checkpointSummary }, current: { before: currentBefore, after: currentAfter, destination: currentDestination, retainedWorkspaceEvidence, observedReceipts }, candidateCarry, dependencyInvalidations: { conservative: true, downstreamInvalidatedUnitIds: units.filter(u => !u.reuseEligible).map(u => u.unitId) }, budget: { maxAttempts: budget.maxAttempts, maxAdmissions: effectiveMaxAdmissions, usedAdmissions: budget.usedAdmissions, remainingAdmissions, remainingAttempts, correctionsUsed: budget.correctionsUsed ?? 0 }, selections: selected, blocked }, WORKFLOW_LIMITS.aggregateBytes);
   };
   const modeForAssessment = (mode: 'inspect' | 'prepare', blocked: string[]) => mode === 'prepare' && blocked.length === 0 ? 'prepared' : blocked.length ? 'blocked' : 'inspect-only';
 
@@ -2223,7 +2270,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
       if (input.action === 'workflows.pause') { workflowAssert(run.status === 'running', 'Only running workflows can pause'); run.status = 'paused'; stamp(run); persist(); }
       if (input.action === 'workflows.resume') { workflowAssert(run.status === 'paused' && !run.recovered, 'Only live paused workflows can resume'); authority(run); run.status = 'running'; delete run.error; stamp(run); persist(); schedule(); }
       if (input.action === 'workflows.retry') {
-        workflowAssert(!run.recoveryOf && !run.recovery?.origin, 'Linked recovery attempts require fresh trusted recovery authorization, not ordinary retry'); workflowAssert(!run.recovered, 'Recovered attempts require fresh trusted recovery authorization, not retry'); authority(run); workflowAssert(['failed', 'cancelled'].includes(run.status) && run.cleanupSettled && run.attemptNo < 3 && run.admissions < 256, 'Retry requires fully settled failed/cancelled attempt within family budget');
+        workflowAssert(!run.recoveryOf && !run.recovery?.origin, 'Linked recovery attempts require fresh trusted recovery authorization, not ordinary retry'); workflowAssert(!run.recovered, 'Recovered attempts require fresh trusted recovery authorization, not retry'); authority(run); workflowAssert(['failed', 'cancelled'].includes(run.status) && run.cleanupSettled && run.attemptNo < 3 && run.admissions < maxAdmissions, 'Retry requires fully settled failed/cancelled attempt within family budget');
         workflowAssert(!run.supersededBy && !state.runs.some(r => r.familyId === run.familyId && r.attemptNo > run.attemptNo), 'Retry requires latest family attempt');
         workflowAssert(!signal?.aborted, 'Caller already cancelled');
         const next = makeRun(run.definition, run.inputs, run.concurrency, run);

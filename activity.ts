@@ -107,12 +107,23 @@ function joined(member: NativeActivityMember, run: WorkflowActivityRun, unit: Wo
 }
 const terminalPhases = new Set<ActivityPhase>(['completed', 'failed', 'cancelled', 'unknown', 'recovered']);
 const time = (stamp: string | undefined) => stamp ? Date.parse(stamp) : NaN;
-function successVisible(end: string | undefined, nowMs: number): boolean {
-  const elapsed = nowMs - time(end); return elapsed >= 0 && elapsed < ACTIVITY_LIMITS.successGraceMs;
-}
+
 /** Pure bounded observer projection. Counts are lower bounds when any source is clipped. */
 export function projectActivity(native: Readonly<NativeActivitySnapshot>, workflows: Readonly<WorkflowActivitySnapshot>,
   nowMs: number, previousFocus?: string): ActivityProjection {
+  return projectActivityInternal(native, workflows, nowMs, previousFocus);
+}
+
+/** Project and collect sorted, distinct grace expiries for all currently visible successes. */
+export function projectActivityWithSuccessExpiries(native: Readonly<NativeActivitySnapshot>, workflows: Readonly<WorkflowActivitySnapshot>,
+  nowMs: number, previousFocus?: string): { projection: ActivityProjection; successExpiries: readonly number[] } {
+  const expiries = new Set<number>();
+  const projection = projectActivityInternal(native, workflows, nowMs, previousFocus, expiries);
+  return { projection, successExpiries: [...expiries].sort((a, b) => a - b) };
+}
+
+function projectActivityInternal(native: Readonly<NativeActivitySnapshot>, workflows: Readonly<WorkflowActivitySnapshot>,
+  nowMs: number, previousFocus: string | undefined, successExpiries?: Set<number>): ActivityProjection {
   const counts: ActivityProjection['counts'] = { working: 0, starting: 0, queuedAgents: 0, queuedUnits: 0,
     waitingApproval: 0, checking: 0, applying: 0, cleanup: 0, unknown: 0 };
   let clipped = native.clipped || workflows.clipped, visibleRuns = 0, memberCount = 0;
@@ -128,6 +139,14 @@ export function projectActivity(native: Readonly<NativeActivitySnapshot>, workfl
     visibleRuns++;
     candidates.push({ focus, rank }); candidates.sort(order);
     if (candidates.length > ACTIVITY_LIMITS.candidates) candidates.pop();
+  };
+  const addSuccess = (focus: ActivityFocus) => {
+    const end = time(focus.endedAt), elapsed = nowMs - end;
+    if (elapsed >= 0 && elapsed < ACTIVITY_LIMITS.successGraceMs) {
+      // Even successes dropped from the focus candidates still contribute to moreRuns.
+      successExpiries?.add(end + ACTIVITY_LIMITS.successGraceMs);
+      add(focus, 3);
+    }
   };
   const workflowRuns = workflows.runs.slice(0, ACTIVITY_LIMITS.workflowRuns);
   if (workflows.runs.length > workflowRuns.length) clipped = true;
@@ -182,7 +201,7 @@ export function projectActivity(native: Readonly<NativeActivitySnapshot>, workfl
     } else if (phase === 'waiting-approval') add(focus, 0);
     else if (phase === 'failed' || phase === 'unknown') add(focus, 1);
     else if (!terminalPhases.has(phase)) add(focus, 2);
-    else if (phase === 'completed' && successVisible(run.updatedAt, nowMs)) add(focus, 3);
+    else if (phase === 'completed') addSuccess(focus);
   }
   const memberKey = (member: NativeActivityMember) => JSON.stringify([member.parentRunId, member.memberRunId, member.piSessionId ?? null]);
   const canonical = new Map<string, NativeActivityMember>(), conflicts = new Set<string>();
@@ -260,7 +279,7 @@ export function projectActivity(native: Readonly<NativeActivitySnapshot>, workfl
       startedAt: run.startedAt, endedAt: run.endedAt, phase, ...(run.label ? { label: run.label.slice(0, 128) } : {}) };
     if (phase === 'failed' || phase === 'unknown') add(focus, 1);
     else if (!terminalPhases.has(phase)) add(focus, 2);
-    else if (phase === 'completed' && inspectedAll && allCleanupSettled && successVisible(run.endedAt, nowMs)) add(focus, 3);
+    else if (phase === 'completed' && inspectedAll && allCleanupSettled) addSuccess(focus);
   }
   if (native.runs.length > ACTIVITY_LIMITS.nativeRuns) clipped = true;
   // Native SDK evidence decorates workflow display, never adds a second workflow working count.

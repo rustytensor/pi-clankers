@@ -58,7 +58,28 @@ writeFileSync(join(agentDir, 'models.json'), JSON.stringify({ providers: { fixtu
   api: 'openai-completions', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy-local-only',
   models: ['ok', 'slow', 'fail'].map((id) => ({ id, reasoning: false, input: ['text'], contextWindow: 32768, maxTokens: 128 })),
 } } }));
-const settings = { defaultProvider: 'fixture', defaultModel: 'ok', packages: [], extensions: [], noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true };
+const lifecycles = new Map();
+const lifecycleKey = 'clankers/native-session-smoke/lifecycles';
+globalThis[Symbol.for(lifecycleKey)] = lifecycles;
+const extensionPath = join(agentDir, 'lifecycle.ts');
+writeFileSync(extensionPath, `
+export default function (pi) {
+  let events, timer;
+  pi.on('session_start', (_event, ctx) => {
+    events = ['start'];
+    globalThis[Symbol.for(${JSON.stringify(lifecycleKey)})].set(ctx.sessionManager.getSessionId(), events);
+    timer = setInterval(() => {}, 60_000).unref();
+  });
+  pi.on('session_shutdown', async (event) => {
+    if (!events) return;
+    events.push(event.reason);
+    await new Promise((resolve) => setImmediate(resolve));
+    clearInterval(timer);
+    events.push('cleanup');
+  });
+}
+`);
+const settings = { defaultProvider: 'fixture', defaultModel: 'ok', packages: [], extensions: [extensionPath], noSkills: true, noPromptTemplates: true, noThemes: true };
 writeFileSync(join(agentDir, 'settings.json'), JSON.stringify(settings));
 writeFileSync(join(dir, '.pi', 'settings.json'), JSON.stringify({ packages: [], extensions: [], noExtensions: true }));
 assert.deepEqual(JSON.parse(readFileSync(join(agentDir, 'settings.json'))).packages, []);
@@ -92,6 +113,7 @@ sdk.AgentSession.prototype.bindExtensions = async function (...args) {
   return originalBind.apply(this, args);
 };
 sdk.AgentSession.prototype.dispose = function (...args) {
+  lifecycles.get(this.sessionId)?.push('dispose');
   const result = originalDispose.apply(this, args);
   disposed.push(this.sessionId);
   if (disposalFailure) { disposalFailure = false; throw Error('fixture disposal failure'); }
@@ -303,7 +325,14 @@ try {
   await until(() => requests.length > beforeCancel, 'streaming cancel started');
   assert((await owner.execute({ action: 'interrupt', runId: cancelled.runId })).ok);
   releaseAll();
-  verifyFile((await done(owner, cancelled.runId, 'cancelled')).nativeSessions[0], { assistant: false });
+  const cancelledRef = (await done(owner, cancelled.runId, 'cancelled')).nativeSessions[0];
+  verifyFile(cancelledRef, { assistant: false });
+  const expectedLifecycle = ['start', 'quit', 'cleanup', 'dispose'];
+  assert.deepEqual({
+    success: lifecycles.get(singleRun.nativeSessions[0].piSessionId),
+    cancelled: lifecycles.get(cancelledRef.piSessionId),
+  }, { success: expectedLifecycle, cancelled: expectedLifecycle },
+  'native sessions must await exactly one extension shutdown before disposal');
   console.log('PASS preprompt cancellation, queued worker interruption, disposal and shutdown preserve only created identities');
 
   const snapshotFile = join(dir, 'state.json');
@@ -349,6 +378,7 @@ try {
   sdk.AgentSession.prototype.prompt = originalPrompt;
   sdk.SessionManager.prototype.appendCustomEntry = originalAppend;
   Map.prototype.set = originalMapSet;
+  delete globalThis[Symbol.for(lifecycleKey)];
   globalThis.fetch = originalFetch;
   server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
   rmSync(dir, { recursive: true, force: true });

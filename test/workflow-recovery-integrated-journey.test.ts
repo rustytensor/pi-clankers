@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pendingApproval } from './fixtures/pending-approval.js';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -181,9 +182,6 @@ async function select(f: Awaited<ReturnType<typeof fixture>>) {
   assert.equal(f.publications, 0); assert.equal(f.nativeCalls, 0); assert.deepEqual(readFileSync(f.snapshotFile), f.originalSnapshot);
   const a = await f.authorize(assessment.fingerprint); assert.equal(a.ok,true,a.error); assert.equal(f.publications, 1); assert.deepEqual(readdirSync(f.stagingParent).sort(),f.originalStageEntries);
   return a.view!.workflowRunId;
-}
-async function pendingApproval(f: Awaited<ReturnType<typeof fixture>>, kind: string) {
-  try { return await waitFor(() => f.service.approvals.inspect().find(a => a.kind === kind && a.status === 'pending'), kind + ' approval'); } catch (error) { throw Error(String(error) + JSON.stringify(f.service.list())); }
 }
 
 // These four reproduce the independent review findings against the selected baseline.

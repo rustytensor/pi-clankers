@@ -41,3 +41,28 @@ test('revocation immediately after mkdtemp leaves zero worker directories and ch
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('repeated overlong control socket refusals remove only the new worker directories', async () => {
+  const root = await fs.mkdtemp('/srv/devops/scratch/tmux-early-cleanup-');
+  try {
+    // At 74 bytes plus /worker-XXXXXX, control.sock is 101 bytes but tmux.sock still fits.
+    const base = join(root, 'x'.repeat(74 - Buffer.byteLength(root) - 1));
+    await fs.mkdir(base, { mode: 0o700 });
+    const unrelated = join(base, 'worker-unrelated');
+    await fs.mkdir(unrelated);
+    const keep = join(unrelated, 'keep.txt');
+    await fs.writeFile(keep, 'leave this alone');
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await assert.rejects(createTmuxWorker({ rootDir: base, agentDir: root, cwd: root } as TmuxLaunchOptions), error => {
+        assert.ok(error instanceof TmuxLaunchError);
+        assert.deepEqual(error.cleanup, { closed: true, errors: [] });
+        return true;
+      });
+    }
+    assert.deepEqual(await fs.readdir(base), ['worker-unrelated']);
+    assert.equal(await fs.readFile(keep, 'utf8'), 'leave this alone');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

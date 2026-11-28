@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pendingApproval } from './fixtures/pending-approval.js';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -179,25 +180,6 @@ async function select(f: Awaited<ReturnType<typeof fixture>>) {
   assert.equal(f.publications, 0); assert.equal(f.nativeCalls, 0); assert.deepEqual(readFileSync(f.snapshotFile), f.originalSnapshot);
   const a = await f.authorize(assessment.fingerprint); assert.equal(a.ok,true,a.error); assert.equal(f.publications, 1); assert.deepEqual(readdirSync(f.stagingParent).sort(),f.originalStageEntries);
   return a.view!.workflowRunId;
-}
-async function pendingApproval(f: Awaited<ReturnType<typeof fixture>>, kind: string, timing = {
-  now: () => Date.now(), sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
-}) {
-  const end = timing.now() + 10000;
-  try {
-    while (true) {
-      // Publication can delay the polling timer past the deadline. Accept a late
-      // observation only with proof that this pending gate was created in time.
-      const approval = f.service.approvals.inspect().find(a => {
-        const createdAt = typeof a.createdAt === 'string' ? Date.parse(a.createdAt) : NaN;
-        return a.kind === kind && a.status === 'pending' && Number.isFinite(createdAt)
-          && new Date(createdAt).toISOString() === a.createdAt && createdAt < end;
-      });
-      if (approval) return approval;
-      if (timing.now() >= end) throw Error(`deadline: ${kind} approval`);
-      await timing.sleep(10);
-    }
-  } catch (error) { throw Error(String(error) + JSON.stringify(f.service.list())); }
 }
 
 test('pendingApproval accepts an in-time gate observed on a delayed polling wake', async () => {

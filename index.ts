@@ -2067,19 +2067,56 @@ function parseAgentDefinitionMutation(
     return { ok: false, output: `Unknown agent definition: ${id}` };
   }
 
-  const prompt = getOptionValue(tokens, '--prompt') ?? existing?.prompt;
+  const options = new Map<string, string | undefined>();
+  let resultSchema = existing?.result_schema;
+  let mayWrite = existing?.may_write;
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    const option = token.split('=', 1)[0]!;
+    const required = agentDefinitionRequiredValueOptions.has(option);
+    if (!required && !agentDefinitionValueOptions.has(option)) continue;
+    const value = required ? readRequiredOptionValue(tokens, index, option) : readOptionValue(tokens, index, option);
+
+    if (option === '--max-turns' || option === '--maxTurns') {
+      const parsed = parsePositiveSafeIntegerOption(Number(value), option);
+      if (!parsed.ok) return parsed;
+    } else if (option === '--result-schema' || option === '--may-write') {
+      if (value === undefined) return { ok: false, output: `${option} requires a JSON value.` };
+      let json: unknown;
+      try {
+        json = JSON.parse(value);
+      } catch {
+        return { ok: false, output: `${option} must be valid JSON.` };
+      }
+      try {
+        if (option === '--result-schema') {
+          const normalized = normalizeResultSchema(json);
+          if (!options.has(option)) resultSchema = normalized;
+        } else {
+          const normalized = normalizeMayWrite(json);
+          if (!options.has(option)) mayWrite = normalized;
+        }
+      } catch (error) {
+        return { ok: false, output: `${option}: ${error instanceof Error ? error.message : 'Invalid value.'}` };
+      }
+    }
+    // Validate every occurrence but keep the first value for each spelling.
+    if (!options.has(option)) options.set(option, value);
+    if (token === option) index += 1;
+  }
+
+  const prompt = options.get('--prompt') ?? existing?.prompt;
   if (!prompt?.trim()) {
     return { ok: false, output: 'agent definition create/update requires --prompt <text>.' };
   }
 
-  const permissionModeInput = getOptionValue(tokens, '--permission-mode') ?? getOptionValue(tokens, '--permission') ?? existing?.permissionMode;
-  if (permissionModeInput && !isAgentDefinitionPermissionMode(permissionModeInput)) {
-    return { ok: false, output: `Unknown permission mode: ${permissionModeInput}` };
+  const permissionMode = (options.get('--permission-mode') ?? options.get('--permission') ?? existing?.permissionMode) || undefined;
+  if (permissionMode !== undefined && !isAgentDefinitionPermissionMode(permissionMode)) {
+    return { ok: false, output: `Unknown permission mode: ${permissionMode}` };
   }
-  const permissionMode = permissionModeInput && isAgentDefinitionPermissionMode(permissionModeInput) ? permissionModeInput : undefined;
 
-  const maxTurnsText = getOptionValue(tokens, '--max-turns') ?? getOptionValue(tokens, '--maxTurns');
-  const maxTurns = maxTurnsText ? Number(maxTurnsText) : existing?.maxTurns;
+  const maxTurnsText = options.get('--max-turns') ?? options.get('--maxTurns');
+  const maxTurns = maxTurnsText === undefined ? existing?.maxTurns : Number(maxTurnsText);
   if (maxTurns !== undefined && (!Number.isSafeInteger(maxTurns) || maxTurns <= 0)) {
     return { ok: false, output: '--max-turns must be a positive integer.' };
   }
@@ -2088,23 +2125,29 @@ function parseAgentDefinitionMutation(
     ok: true,
     definition: {
       id,
-      label: getOptionValue(tokens, '--label') ?? existing?.label ?? id,
-      description: getOptionValue(tokens, '--description') ?? existing?.description,
+      label: options.get('--label') ?? existing?.label ?? id,
+      description: options.get('--description') ?? existing?.description,
       prompt,
       source: existing?.source ?? 'runtime',
-      model: getOptionValue(tokens, '--model') ?? existing?.model,
-      fallbackModels: parseCsvOption(getOptionValue(tokens, '--fallback-models') ?? getOptionValue(tokens, '--fallback')) ?? existing?.fallbackModels,
+      model: options.get('--model') ?? existing?.model,
+      fallbackModels: parseCsvOption(options.get('--fallback-models') ?? options.get('--fallback')) ?? existing?.fallbackModels,
       maxTurns,
-      tools: parseCsvOption(getOptionValue(tokens, '--tools') ?? getOptionValue(tokens, '--tool')) ?? existing?.tools,
-      disallowedTools: parseCsvOption(getOptionValue(tokens, '--disallowed-tools') ?? getOptionValue(tokens, '--disallow')) ?? existing?.disallowedTools,
+      tools: parseCsvOption(options.get('--tools') ?? options.get('--tool')) ?? existing?.tools,
+      disallowedTools: parseCsvOption(options.get('--disallowed-tools') ?? options.get('--disallow')) ?? existing?.disallowedTools,
       permissionMode,
-      ...(getOptionValue(tokens, '--result-schema') === undefined && existing?.result_schema === undefined ? {} : { result_schema: getOptionValue(tokens, '--result-schema') === undefined ? existing?.result_schema : normalizeResultSchema(JSON.parse(getOptionValue(tokens, '--result-schema')!)) }),
-      ...(getOptionValue(tokens, '--may-write') === undefined && existing?.may_write === undefined ? {} : { may_write: getOptionValue(tokens, '--may-write') === undefined ? existing?.may_write : normalizeMayWrite(JSON.parse(getOptionValue(tokens, '--may-write')!)) }),
+      ...(resultSchema === undefined ? {} : { result_schema: resultSchema }),
+      ...(mayWrite === undefined ? {} : { may_write: mayWrite }),
       metadata: existing?.metadata,
       extensions: existing?.extensions,
     },
   };
 }
+
+const agentDefinitionValueOptions = new Set([
+  '--prompt', '--label', '--description', '--model', '--fallback-models', '--fallback',
+  '--tools', '--tool', '--disallowed-tools', '--disallow', '--permission-mode', '--permission',
+]);
+const agentDefinitionRequiredValueOptions = new Set(['--max-turns', '--maxTurns', '--result-schema', '--may-write']);
 
 function getOptionValue(tokens: string[], name: string): string | undefined {
   const equalsPrefix = `${name}=`;
@@ -2987,12 +3030,14 @@ function dispatchControlCommand(
 }
 
 
+const runRequiredValueOptions = new Set(['--max-turns', '--maxTurns', '--model', '--fallback-models', '--fallback']);
+
 function parseRunCommand(payload: string): { ok: false; output: string } | { ok: true; request: ClankersSubagentLaunchRequest } {
   const literal = /^([\s\S]*?)\s+--\s([\s\S]*)$/.exec(payload);
-  const header = tokenizeRuntimePayload(literal?.[1] ?? payload);
+  const header = tokenizeRuntimePayload(literal?.[1] ?? payload, runRequiredValueOptions);
   const tmuxLiteral = header.some((token, index) => token === '--backend=tmux' || (token === '--backend' && header[index + 1] === 'tmux'));
   if (tmuxLiteral && !literal) return { ok: false, output: 'Tmux run requires -- before the literal task: /clankers run <agent> --backend tmux -- <task>' };
-  const tokens = tmuxLiteral ? header : tokenizeRuntimePayload(payload);
+  const tokens = tmuxLiteral || !literal ? header : tokenizeRuntimePayload(payload, runRequiredValueOptions);
   let background = false;
   let launchMode: ClankersSubagentLaunchMode = 'fresh';
   let sawFresh = false;
@@ -3006,9 +3051,7 @@ function parseRunCommand(payload: string): { ok: false; output: string } | { ok:
 
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index]!;
-    const modelValue = readOptionValue(tokens, index, '--model');
-    const fallbackValue = readOptionValue(tokens, index, '--fallback-models') ?? readOptionValue(tokens, index, '--fallback');
-    const maxTurnsValue = readOptionValue(tokens, index, '--max-turns') ?? readOptionValue(tokens, index, '--maxTurns');
+    const option = token.split('=', 1)[0]!;
     const concurrencyValue = readOptionValue(tokens, index, '--concurrency');
     const backendValue = readOptionValue(tokens, index, '--backend');
 
@@ -3025,19 +3068,20 @@ function parseRunCommand(payload: string): { ok: false; output: string } | { ok:
     } else if (token === '--fork') {
       sawFork = true;
       launchMode = 'fork';
-    } else if (modelValue !== undefined) {
-      model = modelValue;
-      if (token === '--model') index += 1;
-    } else if (fallbackValue !== undefined) {
-      fallbackModels = parseCsvOption(fallbackValue);
-      if (token === '--fallback-models' || token === '--fallback') index += 1;
-    } else if (maxTurnsValue !== undefined) {
-      const parsed = Number(maxTurnsValue);
-      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-        return { ok: false, output: '--max-turns must be a positive integer.' };
-      }
-      maxTurns = parsed;
-      if (token === '--max-turns' || token === '--maxTurns') index += 1;
+    } else if (option === '--model') {
+      model = readRequiredOptionValue(tokens, index, option);
+      if (model === undefined) return { ok: false, output: '--model requires a non-empty model.' };
+      if (token === option) index += 1;
+    } else if (option === '--fallback-models' || option === '--fallback') {
+      fallbackModels = parseCsvOption(readRequiredOptionValue(tokens, index, option));
+      if (!fallbackModels) return { ok: false, output: `${option} requires at least one fallback model.` };
+      if (token === option) index += 1;
+    } else if (option === '--max-turns' || option === '--maxTurns') {
+      const value = readRequiredOptionValue(tokens, index, option);
+      const parsed = parsePositiveSafeIntegerOption(Number(value), option);
+      if (!parsed.ok) return parsed;
+      maxTurns = parsed.value;
+      if (token === option) index += 1;
     } else if (token === '--concurrency' || token.startsWith('--concurrency=')) {
       if (concurrencyValue === undefined || (token === '--concurrency' && concurrencyValue.startsWith('--'))) {
         return { ok: false, output: '--concurrency must be a positive integer.' };
@@ -3090,6 +3134,12 @@ function readOptionValue(tokens: string[], index: number, name: string): string 
   }
   const prefix = `${name}=`;
   return token.startsWith(prefix) ? token.slice(prefix.length) : undefined;
+}
+
+function readRequiredOptionValue(tokens: string[], index: number, name: string): string | undefined {
+  const value = readOptionValue(tokens, index, name);
+  if (!value?.trim() || (tokens[index] === name && value.startsWith('--'))) return undefined;
+  return value;
 }
 
 function parsePositiveSafeIntegerOption(value: unknown, name: string): { ok: true; value: number } | { ok: false; output: string } {
@@ -3553,17 +3603,23 @@ function parseLifecycleSubstateOptions(tokens: string[]): { ok: true; tokens: st
   return { ok: true, tokens: remaining, substate, substateReason };
 }
 
-function tokenizeRuntimePayload(payload: string): string[] {
+function tokenizeRuntimePayload(payload: string, requiredValueOptions?: ReadonlySet<string>): string[] {
   const tokens: string[] = [];
   let current = '';
   let quote: '"' | "'" | undefined;
+  let wasQuoted = false;
   let escaping = false;
 
   const flush = () => {
-    if (current.length > 0) {
+    // Keep an explicit empty required value from taking the following token as its value.
+    const preserveEmpty = wasQuoted && current.length === 0 && (
+      requiredValueOptions ?? (/^(create|update|upsert)$/i.test(tokens[0] ?? '') ? agentDefinitionRequiredValueOptions : undefined)
+    )?.has(tokens.at(-1) ?? '');
+    if (current.length > 0 || preserveEmpty) {
       tokens.push(current);
-      current = '';
     }
+    current = '';
+    wasQuoted = false;
   };
 
   for (const char of payload) {
@@ -3589,6 +3645,7 @@ function tokenizeRuntimePayload(payload: string): string[] {
 
     if (char === '"' || char === "'") {
       quote = char;
+      wasQuoted = true;
       continue;
     }
 
@@ -5575,8 +5632,13 @@ async function executeSinglePiNativeAgent(
       // Cleanup can fail after routing is removed: that is unavailable, not attached.
       let disposed = false;
       try {
-        session.dispose();
-        disposed = true;
+        try {
+          // AgentSession.dispose() invalidates extension contexts without running shutdown hooks.
+          await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+        } finally {
+          session.dispose();
+          disposed = true;
+        }
       } finally {
         observeActivity(() => run.options.nativeActivity?.patch(run.parentRunId, run.runId, {
           cleanup: disposed ? 'settled' : 'unknown', attachment: disposed ? 'disposed' : 'unavailable', observedExecution: false }));

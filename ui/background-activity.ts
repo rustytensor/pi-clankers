@@ -1,7 +1,7 @@
 import type { ExtensionUIContext, Theme } from '@earendil-works/pi-coding-agent';
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import type { Component, TUI } from '@earendil-works/pi-tui';
-import { ACTIVITY_LIMITS, EMPTY_NATIVE_ACTIVITY, UNAVAILABLE_WORKFLOW_ACTIVITY, projectActivity } from '../activity.js';
+import { EMPTY_NATIVE_ACTIVITY, UNAVAILABLE_WORKFLOW_ACTIVITY, projectActivity, projectActivityWithSuccessExpiries } from '../activity.js';
 import type { ActivityProjection, ActivitySource, NativeActivitySnapshot, WorkflowActivitySnapshot } from '../activity.js';
 
 export const BACKGROUND_ACTIVITY_WIDGET = 'pi-clankers.background-activity';
@@ -120,33 +120,6 @@ export function renderBackgroundActivity(p: ActivityProjection, width: number, o
   return lines;
 }
 
-/** Cache only actual visibility expiries, not raw terminal statuses. At most 48 bounded DTO
- * deadlines are checked on source refresh with the canonical pure projector, avoiding a second
- * implementation of cleanup/dedup/join/history eligibility. Never called on elapsed ticks or expiry. */
-function successExpiries(native: Readonly<NativeActivitySnapshot>, workflows: Readonly<WorkflowActivitySnapshot>,
-  now: number, projection: ActivityProjection): number[] {
-  const deadlines = new Set<number>();
-  const add = (stamp: string | undefined) => {
-    const end = stamp ? Date.parse(stamp) : NaN, deadline = end + ACTIVITY_LIMITS.successGraceMs;
-    if (end <= now && deadline > now) deadlines.add(deadline);
-  };
-  for (const run of native.runs.slice(0, ACTIVITY_LIMITS.nativeRuns)) {
-    if (run.local && run.phase === 'completed') add(run.endedAt);
-  }
-  for (const run of workflows.runs.slice(0, ACTIVITY_LIMITS.workflowRuns)) {
-    if (run.local && !run.recovered && run.status === 'completed') add(run.updatedAt);
-  }
-  let visibleRuns = projection.moreRuns + Number(!!projection.focus);
-  const expiries: number[] = [];
-  for (const deadline of [...deadlines].sort((a, b) => a - b)) {
-    const after = projectActivity(native, workflows, deadline, projection.focus?.key);
-    const remaining = after.moreRuns + Number(!!after.focus);
-    if (remaining < visibleRuns) expiries.push(deadline);
-    visibleRuns = remaining;
-  }
-  return expiries;
-}
-
 interface Generation { retire(): void }
 // Shared UI ownership protects a new controller from late old reload/session disposal.
 const widgetOwners = new WeakMap<object, Generation>();
@@ -171,7 +144,7 @@ export function createBackgroundActivityController(options: BackgroundActivityOp
       let native = EMPTY_NATIVE_ACTIVITY, workflows = UNAVAILABLE_WORKFLOW_ACTIVITY;
       let permissions = 0, permissionUnavailable = false, now = clock.now();
       let projection = projectActivity(native, workflows, now), dirty = true;
-      let expiries: number[] = [];
+      let expiries: readonly number[] = [];
       let nativeSubscriptionFailed = false, workflowSubscriptionFailed = false, permissionSubscriptionFailed = false;
       const live = () => !dead && generation === owner && widgetOwners.get(ctx.ui) === owner;
       const clear = () => {
@@ -218,8 +191,9 @@ export function createBackgroundActivityController(options: BackgroundActivityOp
         if (!live()) return;
         expiries = [];
         try {
-          projection = projectActivity(native, workflows, now, projection.focus?.key);
-          expiries = successExpiries(native, workflows, now, projection);
+          const next = projectActivityWithSuccessExpiries(native, workflows, now, projection.focus?.key);
+          projection = next.projection;
+          expiries = next.successExpiries;
         } catch { projection = projectActivity(EMPTY_NATIVE_ACTIVITY, { ...UNAVAILABLE_WORKFLOW_ACTIVITY, uncertain: true }, now); }
         // Sources are observer contracts; reentrant session changes must not restore stale UI.
         if (!live()) return;

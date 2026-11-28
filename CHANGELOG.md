@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-11-28
+
+### Fixed
+- Coding workflow units no longer get stranded when another unit holds the last execution slot. Approval-gated work remains cancellable while it waits for capacity.
+- Coding admissions and retries respect the configured family admission limit. A retry that cannot start no longer supersedes its source attempt.
+- Slash commands reject missing run option values and invalid agent result schemas or write policies without launching work or saving a broken definition.
+- Native sessions await extension shutdown hooks before disposal. A tmux launch refused for an overlong socket path no longer leaves an empty worker directory.
+- Restoring agent results no longer duplicates the historical-evidence warning or repeatedly serializes earlier records to enforce the retention budget.
+- The background activity widget now computes success expirations in the same pass as the activity display instead of rescanning all workers for every completion time.
+- The workflow activity test removes its temporary project and staging directories after use. Recovery integration tests now distinguish a delayed poll from a late approval without extending the deadline.
+
 ## [2.0.2] - 2026-11-23
 
 ### Fixed

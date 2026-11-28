@@ -152,12 +152,15 @@ async function launchTmuxWorker(options: TmuxLaunchOptions): Promise<TmuxWorkerH
   // Capture the newly owned directory before any post-await admission fence.
   assertAdmission();
   const runDir = await mkdtemp(join(base, 'worker-'));
+  const socketPath = join(runDir, 'control.sock');
+  const serverSocket = join(runDir, 'tmux.sock');
   let earlyDirectory: { dev: number; ino: number } | undefined;
   try {
     const stat = await lstat(runDir);
     earlyDirectory = { dev: stat.dev, ino: stat.ino };
     assertAdmission();
     await admitted(() => chmod(runDir, 0o700));
+    if (Buffer.byteLength(serverSocket) > 100 || Buffer.byteLength(socketPath) > 100) throw new Error('Tmux UNIX socket path too long');
   } catch {
     // No child or session artifact exists yet. Cleanup must not require admission.
     let removed = false;
@@ -170,8 +173,6 @@ async function launchTmuxWorker(options: TmuxLaunchOptions): Promise<TmuxWorkerH
     } catch (error) { removed = missing(error); }
     throw new TmuxLaunchError(true, !removed);
   }
-  const socketPath = join(runDir, 'control.sock');
-  const serverSocket = join(runDir, 'tmux.sock');
   const readyPath = join(runDir, 'ready.json');
   const manifestPath = join(runDir, 'config.json');
   const sessionDir = join(runDir, 'sessions');
@@ -371,7 +372,6 @@ async function launchTmuxWorker(options: TmuxLaunchOptions): Promise<TmuxWorkerH
   }
 
   try {
-    if (Buffer.byteLength(serverSocket) > 100 || Buffer.byteLength(socketPath) > 100) throw new Error('Tmux UNIX socket path too long');
     await admitted(() => mkdir(sessionDir, { mode: 0o700 }));
     const config = parseTmuxWorkerConfig({
       version: 1, workerId: options.workerId ?? `worker-${randomUUID()}`, generation: randomUUID(),

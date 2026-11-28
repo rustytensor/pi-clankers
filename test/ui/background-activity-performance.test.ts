@@ -82,20 +82,25 @@ for (const workers of [8, 32, 128]) test(`observer update/render/event budget at
     runId: `done-${i}`, phase: 'completed', local: true, startedAt: new Date(0).toISOString(),
     endedAt: new Date(now - 2000 + i * 50).toISOString(), members: [],
   })));
-  const mixedPulls = pulls;
+  const mixedPulls = pulls, mixedScans = scans;
   for (let burst = 0; burst < 20; burst++) {
     const before = performance.now();
     for (let event = 0; event < 100; event++) for (const fn of listeners) fn();
     advance(50); mixedUpdates.push(performance.now() - before);
   }
   assert.equal(pulls - mixedPulls, 20);
+  assert.match(component!.render(600)[0]!, /\+31 runs/); // 7 other active runs + 24 successes.
+  const mixedRunAccesses = scans - mixedScans;
+  assert.equal(mixedRunAccesses, 20 * (scansBeforeTick / pullsBeforeTick),
+    'success deadlines must not add projection scans to a refresh');
   const mixedP95 = percentile(mixedUpdates, .95);
   assert.ok(mixedP95 + renderP95 < 8, `mixed-success p95 observer work ${mixedP95 + renderP95}ms exceeds 8ms typing budget`);
   const cachedPulls = pulls, cachedScans = scans;
   advance(1000); component!.render(120);
   assert.equal(pulls, cachedPulls); assert.equal(scans, cachedScans);
   t.diagnostic(JSON.stringify({ workers, scenario: 'active-focus-24-nonfocus-successes', events: 2000,
-    coalescedUpdates: 20, sourcePulls: pulls - mixedPulls, tickPulls: pulls - cachedPulls,
+    coalescedUpdates: 20, sourcePulls: pulls - mixedPulls, projectionRunAccesses: mixedRunAccesses,
+    tickPulls: pulls - cachedPulls,
     tickProjectionScans: scans - cachedScans, updateP95Ms: mixedP95, renderP95Ms: renderP95,
     elapsedMs: performance.now() - mixedStart }));
   controller.setVisible(false); assert.equal(jobs.size, 0);
