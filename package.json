@@ -1,6 +1,6 @@
 {
   "name": "pi-clankers",
-  "version": "2.1.17",
+  "version": "2.1.18",
   "description": "Pi coding-agent extension for native configurable agent teams, durable recovery, direct control, and coordinated subagent orchestration.",
   "type": "module",
   "license": "MIT",

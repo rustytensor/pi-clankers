@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.18] - 2026-11-30
+
+### Fixed
+- Stock Pi sessions retain their selected mode across `/reload` without enabling snapshot persistence. `/new` starts automatic. The gate checks both behaviors via rendered status in both TUIs.
+
 ## [2.1.17] - 2026-11-30
 
 ### Fixed

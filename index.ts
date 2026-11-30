@@ -293,6 +293,16 @@ interface DisposableRegistration {
   dispose(): void;
 }
 
+// Module state is replaced by compiled Pi on /reload. Hand off only the
+// operator's mode preference, once, to the same live Pi session. Never carry
+// a workflow, permission, intervention, or execution controller across owners.
+const reloadModesKey = Symbol.for('pi-clankers/reload-mode/v1');
+type ReloadChoice = { sessionId: string; automation: AutomationMode; readOnly: boolean };
+function reloadModes() {
+  const root = globalThis as typeof globalThis & { [reloadModesKey]?: WeakMap<object, ReloadChoice> };
+  return root[reloadModesKey] ??= new WeakMap<object, ReloadChoice>();
+}
+
 const registeredCommandsByTarget = new WeakMap<object, Set<ClankersCommandName>>();
 
 export function registerClankersExtension(
@@ -442,7 +452,14 @@ export function registerClankersExtension(
 
   try {
     if (typeof context.on === 'function') {
-      const shutdownDisposer = normalizeDisposableRegistration(context.on('session_shutdown', async () => {
+      const shutdownDisposer = normalizeDisposableRegistration(context.on('session_shutdown', async (event, ctx) => {
+        if (!persistenceManager && (event as { reason?: string })?.reason === 'reload') {
+          const manager = (ctx as { sessionManager?: object } | undefined)?.sessionManager;
+          if (manager && noticeSessionId) {
+            const { automation, readOnly } = stateContainer.read().mode;
+            reloadModes().set(manager, { sessionId: noticeSessionId, automation, readOnly: readOnly === true });
+          }
+        }
         invalidateNotices();
         let firstError: unknown;
         disposeActivityUi();
@@ -532,10 +549,21 @@ export function registerClankersExtension(
       };
       listen('session_before_switch', invalidateNotices);
       listen('session_before_fork', invalidateNotices);
-      listen('session_start', (_event, ctx) => observeActivity(() => {
+      listen('session_start', (event, ctx) => observeActivity(() => {
         invalidateNotices();
         const manager = (ctx as { sessionManager?: { getSessionId?: () => string } } | undefined)?.sessionManager;
         try { noticeSessionId = manager?.getSessionId?.(); } catch { noticeSessionId = undefined; }
+        if (!persistenceManager && manager) {
+          const choices = reloadModes(), previous = choices.get(manager);
+          choices.delete(manager);
+          if ((event as { reason?: string })?.reason === 'new') {
+            syncedStateContainer.update({ mode: createClankersState().mode });
+          } else if (previous && previous.sessionId === noticeSessionId && (event as { reason?: string })?.reason === 'reload') {
+            const { automation, readOnly } = previous;
+            syncedStateContainer.update({ mode: { ...syncedStateContainer.read().mode,
+              automation, controller: automation === 'automatic' ? 'automation' : 'operator', readOnly } });
+          }
+        }
         if (ctx && typeof ctx === 'object') attachActivityUi(ctx as StructuralPiCommandContext);
       }));
       const observePrompt = (ctx: unknown, start: boolean) => observeActivity(() => {

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import struct
 import subprocess
@@ -29,7 +30,7 @@ def exercise(mode, discovery=False):
         # Observer only: never import Clankers or register its commands here.
         observer = work / 'observer.mjs'
         observer.write_text("import {writeFileSync} from 'node:fs'; export default pi => {"
-                            "pi.on('session_start', () => writeFileSync('ready.json','true'));"
+                            "pi.on('session_start', event => writeFileSync('ready.json',JSON.stringify(event.reason)));"
                             "pi.registerCommand('gate-finish',{description:'Exit',handler:(_,ctx)=>ctx.shutdown()}); }")
         args += ['-e', str(observer)]
     else:
@@ -80,7 +81,34 @@ def exercise(mode, discovery=False):
             send('/clankers status')
             wait_for('discovered package status', lambda: f'clankers v{version} command surface'.encode() in tail
                      and b'mode automatic' in tail)
-            evidence = dict(mode=mode, discoveredStatus='automatic')
+            # Mode commands also print status. Drain their redraws before asking
+            # for a new status response from the replacement extension.
+            reloaded = []
+            for choice in ('manual', 'automatic', 'assisted'):
+                tail = b''
+                send('/clankers mode ' + choice)
+                wait_for('mode command', lambda: ('mode set to ' + choice).encode() in tail)
+                (work / 'ready.json').unlink()
+                send('/reload')
+                wait_for('replacement session', lambda: read('ready') == 'reload')
+                deadline = time.monotonic() + 5
+                while select.select([fd], [], [], .3)[0] and time.monotonic() < deadline:
+                    if not poll():
+                        raise RuntimeError('host exited during reload')
+                tail = b''
+                send('/clankers status')
+                pattern = rb'clankers v' + re.escape(version.encode()) + rb' command surface[^\r\n]*? \| mode (automatic|assisted|manual) \|'
+                matches = wait_for('fresh status after stock reload', lambda: re.findall(pattern, tail))
+                assert matches[-1].decode() == choice, (mode, choice, matches)
+                reloaded.append(choice)
+            (work / 'ready.json').unlink()
+            send('/new')
+            wait_for('new Pi session', lambda: read('ready') == 'new')
+            tail = b''
+            send('/clankers status')
+            matches = wait_for('new session status', lambda: re.findall(pattern, tail))
+            assert matches[-1] == b'automatic', (mode, matches)
+            evidence = dict(mode=mode, discoveredStatus='automatic', stockReload=reloaded, newSession='automatic')
         else:
             startup = wait_for('compiled TUI startup', lambda: read('startup'))
             assert startup['automation'] == 'automatic', startup
