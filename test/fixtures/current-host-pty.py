@@ -15,19 +15,29 @@ import time
 HOST = '/usr/bin/pi'
 
 
-def exercise(mode):
-    work = Path('/tmp') / mode
+def exercise(mode, discovery=False):
+    work = Path('/tmp') / (mode + ('-discovery' if discovery else ''))
     work.mkdir()
     agent = work / 'agent'
     agent.mkdir()
     env = dict(os.environ, PI_CODING_AGENT_DIR=str(agent))
     args = [HOST, '--offline', '--no-approve', '--no-tools', '--no-mcp', '--no-session',
             '--no-context-files', '--no-skills', '--no-themes', '--no-prompt-templates',
-            '--no-extensions', '-e', '/gate/probe.mjs', '--tui-mode', mode]
+            '--tui-mode', mode]
+    if discovery:
+        (agent / 'settings.json').write_text(json.dumps({'packages': ['/gate/package']}))
+        # Observer only: never import Clankers or register its commands here.
+        observer = work / 'observer.mjs'
+        observer.write_text("import {writeFileSync} from 'node:fs'; export default pi => {"
+                            "pi.on('session_start', () => writeFileSync('ready.json','true'));"
+                            "pi.registerCommand('gate-finish',{description:'Exit',handler:(_,ctx)=>ctx.shutdown()}); }")
+        args += ['-e', str(observer)]
+    else:
+        args += ['--no-extensions', '-e', '/gate/probe.mjs']
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(work)
-        fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 140, 0, 0))
+        fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 256, 0, 0))
         os.execve(HOST, args, env)
 
     tail = b''
@@ -40,7 +50,7 @@ def exercise(mode):
                 if err.errno == errno.EIO:
                     return False
                 raise
-            tail = (tail + chunk)[-4096:]
+            tail = (tail + chunk)[-65536:]
             return bool(chunk)
         return True
 
@@ -52,7 +62,7 @@ def exercise(mode):
                 return result
             if not poll():
                 break
-        raise RuntimeError(f'{mode}: missing {label}; terminal tail: {tail!r}')
+        raise RuntimeError(f'{mode}: missing {label}; terminal tail: {tail[-4096:]!r}')
 
     def read(name):
         path = work / (name + '.json')
@@ -62,15 +72,26 @@ def exercise(mode):
         os.write(fd, command.encode() + b'\r')
 
     try:
-        startup = wait_for('compiled TUI startup', lambda: read('startup'))
-        assert startup['automation'] == 'automatic', startup
-        send('/gate-worker')
-        worker = wait_for('streaming worker cancellation and clean close', lambda: read('worker'), 50)
-        send('/clankers mode manual')
-        wait_for('manual snapshot', lambda: (read('state') or {}).get('state', {}).get('mode', {}).get('automation') == 'manual')
-        send('/reload')
-        reload = wait_for('manual mode after reload', lambda: read('reload'))
-        assert reload['automation'] == 'manual', reload
+        if discovery:
+            wait_for('host startup for package discovery', lambda: read('ready'))
+            assert os.path.realpath(f'/proc/{pid}/exe') == '/usr/lib/pi-coding-agent/pi'
+            version = json.loads(Path('/gate/package/package.json').read_text())['version']
+            tail = b''
+            send('/clankers status')
+            wait_for('discovered package status', lambda: f'clankers v{version} command surface'.encode() in tail
+                     and b'mode automatic' in tail)
+            evidence = dict(mode=mode, discoveredStatus='automatic')
+        else:
+            startup = wait_for('compiled TUI startup', lambda: read('startup'))
+            assert startup['automation'] == 'automatic', startup
+            send('/gate-worker')
+            worker = wait_for('streaming worker cancellation and clean close', lambda: read('worker'), 50)
+            send('/clankers mode manual')
+            wait_for('manual snapshot', lambda: (read('state') or {}).get('state', {}).get('mode', {}).get('automation') == 'manual')
+            send('/reload')
+            reload = wait_for('manual mode after reload', lambda: read('reload'))
+            assert reload['automation'] == 'manual', reload
+            evidence = dict(mode=mode, **startup, reloaded=reload['automation'], worker=worker)
         send('/gate-finish')
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and poll():
@@ -81,7 +102,7 @@ def exercise(mode):
                 time.sleep(.01)
                 exited, status = os.waitpid(pid, os.WNOHANG)
         assert exited and os.waitstatus_to_exitcode(status) == 0, f'{mode}: host did not exit cleanly'
-        return dict(mode=mode, **startup, reloaded=reload['automation'], worker=worker)
+        return evidence
     finally:
         os.close(fd)
 
@@ -90,4 +111,6 @@ Path(os.environ['HOME']).mkdir(mode=0o700)
 version = subprocess.check_output([HOST, '--version'], text=True, timeout=5).strip()
 assert version == '1.7.0', f'Expected the current-host target Pi 1.7.0, found {version}'
 print(json.dumps(dict(gate='current-host', status='passed', host=HOST, hostVersion=version,
-                      sourceCommit=None if sys.argv[1] == 'working-tree' else sys.argv[1], archiveSha256=sys.argv[2], modes=[exercise(m) for m in ('regular', 'fullscreen')])))
+                      sourceCommit=None if sys.argv[1] == 'working-tree' else sys.argv[1], archiveSha256=sys.argv[2],
+                      discovery=[exercise(m, discovery=True) for m in ('regular', 'fullscreen')],
+                      modes=[exercise(m) for m in ('regular', 'fullscreen')])))

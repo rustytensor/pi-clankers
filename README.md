@@ -41,7 +41,9 @@ exact conversations, and carry useful history into a fresh task.
 Run `npm run gate:current-host` to test the **committed HEAD** on the installed
 Linux Pi **1.7.0** executable, not the checkout's SDK CLI. The gate packs the
 commit, provisions its production dependencies from the offline npm cache, and
-starts regular and fullscreen Pi in real PTYs. Each starts in automatic mode,
+starts regular and fullscreen Pi in real PTYs. First, fresh hosts discover
+Clankers through the packed package manifest and answer `/clankers status`.
+Then a separate host probe in each mode starts in automatic mode,
 cancels a tmux worker during a scripted loopback request, verifies settlement
 and clean close, then switches to manual via the slash command and reloads
 with persistence enabled. No external model, credentials, or checkout are

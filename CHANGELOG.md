@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.16] - 2026-11-30
+
+### Fixed
+- The current-host gate now requires Pi to discover the packed extension through its manifest and render its status in both TUI modes. A direct probe import cannot mask a broken package entry.
+
 ## [2.1.15] - 2026-11-30
 
 ### Added
