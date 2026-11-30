@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.9] - 2026-11-30
+
+### Fixed
+- tmux close requires the owned process groups to disappear, not merely their leaders. A surviving group is reported as unconfirmed without signalling an unverified group.
+
 ## [2.1.8] - 2026-11-30
 
 ### Fixed

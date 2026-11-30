@@ -78,10 +78,18 @@ function signalOwned(owned: ProcessIdentity | null, signal: NodeJS.Signals): voi
   try { process.kill(target, signal); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
 }
+/** A dead leader is not proof its subprocesses are gone. Signal zero observes
+ * group existence only; it never authorizes signalling a leaderless/reused group. */
+export function tmuxProcessScopeGone(owned: ProcessIdentity | null): boolean {
+  if (!owned) return true;
+  if (owned.pid !== owned.group) return !alive(owned);
+  try { process.kill(-owned.group, 0); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+}
 async function waitDead(owned: ProcessIdentity | null, ms: number): Promise<boolean> {
   const until = performance.now() + ms;
-  while (alive(owned) && performance.now() < until) await pause(40);
-  return !alive(owned);
+  while (!tmuxProcessScopeGone(owned) && performance.now() < until) await pause(40);
+  return tmuxProcessScopeGone(owned);
 }
 async function privateArtifact(path: string, kind: 'file' | 'socket' | 'directory'): Promise<void> {
   const stat = await lstat(path);
@@ -356,7 +364,7 @@ async function launchTmuxWorker(options: TmuxLaunchOptions): Promise<TmuxWorkerH
         await Promise.race([new Promise<void>(resolve => server!.once('exit', () => resolve())), pause(GRACE_MS + 500)]);
       }
       for (const client of clients) client.kill('SIGKILL');
-      closed = !alive(paneIdentity) && !alive(serverIdentity) &&
+      closed = tmuxProcessScopeGone(paneIdentity) && tmuxProcessScopeGone(serverIdentity) &&
         (!server || server.exitCode !== null || server.signalCode !== null || server.pid === undefined);
       if (!closed) errors.push('Owned processes did not exit within cleanup deadline');
       if (closed) {
