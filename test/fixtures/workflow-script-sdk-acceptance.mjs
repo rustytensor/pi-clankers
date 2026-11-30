@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { locatePackage } from './locate-packed-package.mjs';
 import { createRequire } from 'node:module';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -25,7 +26,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Freeze every allowlisted package asset (including new examples/guide/parser),
 // affected provenance/control sources and the reviewed acceptance/safety harness.
 const metadataBefore = JSON.parse(readFileSync(join(sourceRoot, 'package.json'), 'utf8'));
-const trackedSources = ['package.json', 'package-lock.json', 'tsconfig.json', 'test/workflow-script-integration.test.ts', 'test/fixtures/workflow-script-sdk-acceptance.mjs', 'test/fixtures/workflow-script-host-fixture.ts', 'test/fixtures/workflow-script-host-pty.py', 'test/fixtures/host-fixture-safety.mjs'];
+const trackedSources = ['package.json', 'package-lock.json', 'tsconfig.json', 'test/workflow-script-integration.test.ts', 'test/fixtures/workflow-script-sdk-acceptance.mjs', 'test/fixtures/locate-packed-package.mjs', 'test/fixtures/workflow-script-host-fixture.ts', 'test/fixtures/workflow-script-host-pty.py', 'test/fixtures/host-fixture-safety.mjs'];
 function addAssets(path) {
   const st = lstatSync(join(sourceRoot, path)); assert(!st.isSymbolicLink(), 'Public asset must not be a link');
   if (st.isDirectory()) for (const name of readdirSync(join(sourceRoot, path)).sort()) addAssets(path + '/' + name);
@@ -44,32 +45,6 @@ const sockets = new Set(), responses = new Set(), requests = [], held = [];
 let responseBytes = 0;
 const budget = { hits: 0, max: 8 };
 
-function locatePackage(base, name) {
-  // Discover metadata, not an entry point: ESM-only exports need no require main.
-  assert(/^(?:@[A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+$/.test(name) && name !== '.' && name !== '..');
-  base = realpathSync(base);
-  const meta = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8'));
-  assert(Object.hasOwn({ ...meta.dependencies, ...meta.optionalDependencies, ...meta.peerDependencies }, name), 'Only declared installed dependencies: ' + name);
-  const paths = createRequire(join(base, 'package.json')).resolve.paths(name) ?? [];
-  // Restrict Node's paths to at most twenty ordinary physical ancestors. Never
-  // consult NODE_PATH, global/user-profile paths, scan directories or import code.
-  let dir = base;
-  for (let i = 0; i < 20; i++, dir = dirname(dir)) {
-    const search = join(dir, 'node_modules');
-    if (paths.includes(search)) {
-      const candidate = join(search, name);
-      if (existsSync(candidate)) {
-        const root = realpathSync(candidate), metadata = join(root, 'package.json');
-        assert(statSync(root).isDirectory() && lstatSync(metadata).isFile() && realpathSync(metadata) === metadata, 'Physical package root/metadata required');
-        assert(statSync(metadata).size <= 1024 * 1024, 'Bounded package metadata');
-        assert.equal(JSON.parse(readFileSync(metadata, 'utf8')).name, name, 'Nearest installed package metadata identity');
-        return root;
-      }
-    }
-    if (dir === dirname(dir)) break;
-  }
-  throw Error('Installed declared package missing: ' + name);
-}
 function preparePackedLayout() {
   // No npm install, lifecycle, network, user caches or checkout/dev fallback.
   // Package data are copied from already-installed declared runtime/peer closure.
@@ -117,10 +92,9 @@ function preparePackedLayout() {
     copyTree(source, target, source); inventory.push({ name: meta.name, version: meta.version, target: relative(root, target) });
     const deps = { ...meta.dependencies, ...meta.optionalDependencies, ...meta.peerDependencies };
     for (const name of Object.keys(deps)) {
-      let dep;
-      try { dep = locatePackage(source, name); }
-      catch (error) { if (Object.hasOwn(meta.optionalDependencies ?? {}, name) || meta.peerDependenciesMeta?.[name]?.optional) continue; throw error; }
-      link(target, name, copyPackage(dep));
+      const optional = Object.hasOwn(meta.optionalDependencies ?? {}, name) || meta.peerDependenciesMeta?.[name]?.optional;
+      const dep = locatePackage(source, name, optional);
+      if (dep) link(target, name, copyPackage(dep));
     }
     return target;
   }
