@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.15] - 2026-11-30
+
+### Added
+- A reproducible packed current-host gate for Pi 1.7.0 covers both TUI modes, persisted mode reload, and cancellation and cleanup of a real tmux worker against a scripted loopback provider.
+
 ## [2.1.14] - 2026-11-30
 
 ### Fixed

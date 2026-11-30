@@ -36,6 +36,24 @@ exact conversations, and carry useful history into a fresh task.
 | **Collect a worker's actual answer** | Exact retained final text, explicit unavailable/oversized states, optional checked JSON for standalone agents, and owner-bound completion notices. [Result contracts](#native-agent-results). |
 | **Keep interrupted work inspectable** | Opt-in run/log snapshots, explicit retry attempts, and conservative workflow recovery with current evidence and fresh trusted-host authorization—not automatic replay. |
 
+## Current-host gate
+
+Run `npm run gate:current-host` to test the **committed HEAD** on the installed
+Linux Pi **1.7.0** executable, not the checkout's SDK CLI. The gate packs the
+commit, provisions its production dependencies from the offline npm cache, and
+starts regular and fullscreen Pi in real PTYs. Each starts in automatic mode,
+cancels a tmux worker during a scripted loopback request, verifies settlement
+and clean close, then switches to manual via the slash command and reloads
+with persistence enabled. No external model, credentials, or checkout are
+available to the host. A nonzero exit is not a pass.
+
+The final JSON identifies the commit, archive SHA-256, running executable,
+worker SDK version, and result for each mode. For an uncommitted change use
+`npm run gate:current-host -- --working-tree`; its result has no commit ID.
+Requires Linux, bubblewrap with unprivileged namespaces, Python 3, Node/npm,
+tmux, and the compiled Pi installation at `/usr/bin/pi`. This gate does not
+certify visual quality or replace the separate historical acceptance suites.
+
 ## Current scope and limits
 
 - **Execution:** native Pi SDK sessions remain the default and do not require tmux.
