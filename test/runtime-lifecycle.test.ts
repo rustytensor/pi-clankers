@@ -280,11 +280,12 @@ test('throwing bridge unsubscriber does not block other cleanup; fault remains t
 });
 
 test('native abort isolates sync throws and async rejections and still signals siblings without SDK startup', async () => {
-  const functionNode = parsed.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === 'requestPiNativeAbort');
-  assert.ok(functionNode);
-  const observerNode = parsed.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === 'observeActivity');
-  assert.ok(observerNode);
-  const js = ts.transpileModule(`${observerNode.getText(parsed)}\n${functionNode.getText(parsed)}`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  const sources = ['observeActivity', 'abortPiNativeRun', 'requestPiNativeAbort'].map(name => {
+    const fn = parsed.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    assert.ok(fn, `Missing native abort fixture dependency: ${name}`);
+    return fn.getText(parsed);
+  });
+  const js = ts.transpileModule(sources.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const abort = new Function('workflowActiveAdmissions', `${js}\nreturn requestPiNativeAbort;`)(new WeakMap()) as (id: string, runs: Map<string, unknown>) => { ok: boolean; message: string };
   for (const throwingObserver of [false, true]) {
     const calls: string[] = [], observations: Array<[string, boolean]> = [];
