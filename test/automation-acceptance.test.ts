@@ -62,8 +62,10 @@ test('unreviewed SDK is refused before loading layout code or creating scenario 
   const root = mkdtempSync(resolve(tmpdir(), 'clankers-sdk-preflight-'));
   const key = 'CLANKERS_WORKFLOW_AUTOMATION_ACCEPTANCE', saved = process.env[key];
   try {
-    const pkg = resolve(root, 'node_modules/@earendil-works/pi-coding-agent');
-    mkdirSync(pkg, { recursive: true });
+    const pkg = resolve(root, 'node_modules/pi-clankers-worker-sdk');
+    mkdirSync(resolve(pkg, 'dist'), { recursive: true });
+    writeFileSync(resolve(pkg, 'dist/index.js'), 'throw Error("never load")');
+    writeFileSync(resolve(root, 'package.json'), JSON.stringify({ dependencies: { 'pi-clankers-worker-sdk': 'npm:@earendil-works/pi-coding-agent@1.6.0' } }));
     writeFileSync(resolve(pkg, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent', version: '0.0.0-unreviewed' }));
     process.env[key] = 'parent-approved';
     const evidence = resolve(root, 'evidence');

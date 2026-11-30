@@ -2,10 +2,9 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { createHash } from 'node:crypto';
-import { syncBuiltinESMExports, createRequire, registerHooks } from 'node:module';
+import { syncBuiltinESMExports, registerHooks } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import path from 'node:path';
-import { installSessionLifecycleProbe } from './automation-cli-acceptance.mjs';
+import { installSessionLifecycleProbe, reviewedWorkerSdk } from './automation-cli-acceptance.mjs';
 if (process.env.CLANKERS_WORKFLOW_AUTOMATION_ACCEPTANCE !== 'parent-approved') throw new Error('acceptance-opt-in-required');
 const root=process.env.S8E_OWNED_ROOT, layout=process.env.S8E_LAYOUT, port=Number(process.env.S8E_PORT);
 const log=x=>fs.appendFileSync(root+'/probe.jsonl',JSON.stringify({pid:process.pid,...x})+'\n');
@@ -16,10 +15,9 @@ net.Socket.prototype.connect=function(...args){let o=args[0];if(Array.isArray(o)
 const fetch0=globalThis.fetch;
 globalThis.fetch=(input,...args)=>{const u=new URL(typeof input==='string'?input:input.url??String(input));if(u.protocol!=='http:'||u.hostname!=='127.0.0.1'||Number(u.port)!==port)deny('unexpected-fetch');return fetch0(input,...args);};
 syncBuiltinESMExports();
-const require=createRequire(layout+'/package.json');
-const pkg=JSON.parse(fs.readFileSync(layout+'/node_modules/@earendil-works/pi-coding-agent/package.json'));
-const sdk=await import(pathToFileURL(path.resolve(layout+'/node_modules/@earendil-works/pi-coding-agent',pkg.main)).href);
-log({sdkVersion:pkg.version});
+const worker=reviewedWorkerSdk(layout);
+const sdk=await import(pathToFileURL(worker.entry).href);
+log({sdkVersion:worker.version});
 const create=sdk.ModelRuntime.create;sdk.ModelRuntime.create=async function(...args){log({modelPreparation:true});return create.apply(this,args);};
 const observations=new WeakMap();const prompted=new WeakSet();
 installSessionLifecycleProbe(sdk.AgentSession.prototype,log,{

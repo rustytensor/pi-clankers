@@ -59,6 +59,19 @@ export function assertQuotaReadEvidence(events,{issuedToolCallIds,readText,succe
  const refusal=['read-byte-limit','Operation aborted'].find(text=>hash(text)===denied.textHash);
  assert.ok(refusal,'public SDK refusal text must match quota error or its abort');assert.equal(denied.textBytes,Buffer.byteLength(refusal));
 }
+// Keep the probe on the same standalone SDK as automation-cli.mjs, not the host peer.
+export function reviewedWorkerSdk(layout) {
+ const pin='1.6.0', name='@earendil-works/pi-coding-agent';
+ const manifest=JSON.parse(fs.readFileSync(path.join(layout,'package.json'),'utf8'));
+ assert.equal(manifest.dependencies?.['pi-clankers-worker-sdk'],`npm:${name}@${pin}`, 'Unreviewed worker SDK declaration');
+ const root=fs.realpathSync(path.join(layout,'node_modules/pi-clankers-worker-sdk'));
+ const entry=fs.realpathSync(path.join(root,'dist/index.js'));
+ assert.ok(root.startsWith(fs.realpathSync(layout)+path.sep) && entry.startsWith(root+path.sep), 'Worker SDK outside reviewed layout');
+ const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+ assert.equal(pkg.name,name);assert.equal(pkg.version,pin,`Unreviewed SDK ${pkg.version}`);
+ assert.equal(pkg.exports?.['.']?.import,'./dist/index.js');
+ return {entry,version:pkg.version};
+}
 export async function acceptance(layout,evidence,focus) {
  assert.equal(process.env.CLANKERS_WORKFLOW_AUTOMATION_ACCEPTANCE,'parent-approved');
  assert.ok(focus===undefined||focus==='quota-outcome'||focus==='lifecycle-proof','unsupported acceptance focus');
@@ -66,10 +79,7 @@ export async function acceptance(layout,evidence,focus) {
  const quotaScenarios=new Set(['exact-read-byte-boundary','exact-cumulative-read-boundary','cumulative-read-cap','provider-preparation-cap','quota-42-read3x21']);
  layout=path.resolve(layout);
  // Refuse an unreviewed installation before importing layout code or starting scenarios.
- const sdk=JSON.parse(fs.readFileSync(path.join(layout,'node_modules/@earendil-works/pi-coding-agent/package.json'),'utf8'));
- assert.equal(sdk.name,'@earendil-works/pi-coding-agent');
- const sdkVersion=sdk.version;
- assert.ok(['1.0.0','1.0.4'].includes(sdkVersion),`Unreviewed SDK ${sdkVersion}; obtain a fresh acceptance grant.`);
+ const {version:sdkVersion}=reviewedWorkerSdk(layout);
  fs.mkdirSync(evidence,{recursive:true,mode:0o700});
  const require=createRequire(layout+'/package.json');const {createJiti}=require('jiti');const jiti=createJiti(import.meta.url,{fsCache:false});
  const {computeAutomationProfileHash}=await jiti.import(layout+'/automation-profile.ts');
