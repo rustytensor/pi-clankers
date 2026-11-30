@@ -72,7 +72,8 @@ export function reviewedWorkerSdk(layout) {
  assert.equal(pkg.exports?.['.']?.import,'./dist/index.js');
  return {entry,version:pkg.version};
 }
-export async function acceptance(layout,evidence,focus) {
+export async function acceptance(layout,evidence,focus,signal) {
+ signal?.throwIfAborted();
  assert.equal(process.env.CLANKERS_WORKFLOW_AUTOMATION_ACCEPTANCE,'parent-approved');
  assert.ok(focus===undefined||focus==='quota-outcome'||focus==='lifecycle-proof','unsupported acceptance focus');
  const lifecycleScenarios=new Set(['happy-duplicate-conflict-inspection','quota-42-read3x21','monotonic-deadline']);
@@ -88,6 +89,7 @@ export async function acceptance(layout,evidence,focus) {
  const sourceContract=workflowRecoverySourceContract();assert.deepEqual(sourceContract,{knownHash:null,explicitUnknown:true});
  const results=[],owned=[];
  async function scenario(name,options={},execute) {
+  signal?.throwIfAborted();
   if(focus==='quota-outcome'&&!quotaScenarios.has(name))return;
   if(focus==='lifecycle-proof'&&!lifecycleScenarios.has(name))return;
   const root=fs.mkdtempSync('/tmp/s8e-final-b2-'+name+'-');owned.push(root);
@@ -122,12 +124,14 @@ export async function acceptance(layout,evidence,focus) {
   if(options.hiddenCoding){profile.definition={...profile.definition,version:3,steps:[...profile.definition.steps,{id:'forbidden',kind:'coding',dependsOn:[],when:{op:'truthy',value:{value:false}},inputs:{},outputSchema:{type:'string'},coding:{operation:'apply',policy:{}}}]};save(false);}if(options.badHash){profile.approvedProfileHash='0'.repeat(64);save(false);}if(options.missingConfig)fs.unlinkSync(root+'/models.json');if(options.scopedSymlink){fs.unlinkSync(root+'/project/public.txt');fs.symlinkSync(root+'/outside.txt',root+'/project/public.txt');}if(options.disabled){profile.enabled=false;save(false);}if(options.unsafeRoot)fs.chmodSync(root+'/project',0o777);
   const time=new Date().toISOString();const event={version:1,profileId:'daily',eventId:time,occurrenceTime:time};
   function start(operation='run',input=event){
-   const log=root+'/probe-'+processes.length+'.jsonl';
+   signal?.throwIfAborted();
    const env={HOME:root+'/home',PI_AGENT_DIR:root+'/home',PATH:path.dirname(process.execPath),CLANKERS_WORKFLOW_AUTOMATION_ACCEPTANCE:'parent-approved',S8E_LAYOUT:layout,S8E_OWNED_ROOT:root,S8E_PORT:String(port)};
    if(!options.missingAuth)env.S8E_DUMMY_KEY='DUMMY-NOT-CREDENTIAL';
    // Each child owns its lifecycle probe stream; fixture never inherits user env/credentials.
    const native=fileURLToPath(new URL('./automation-native-acceptance.mjs',import.meta.url));
    const child=spawn(process.execPath,['--import',native,layout+'/automation-cli.mjs',operation,'--profiles-dir',root+'/profiles'],{cwd:root+'/project',env,stdio:['pipe','pipe','pipe']});
+   const abort=()=>{child.kill('SIGKILL');};signal?.addEventListener('abort',abort,{once:true});
+   child.once('close',()=>signal?.removeEventListener('abort',abort));
    const capture={pid:child.pid,operation,stdout:'',stderr:''};processes.push(capture);
    child.stdout.on('data',c=>{capture.stdout+=c;if(capture.stdout.length>65536)child.kill('SIGKILL');});child.stderr.on('data',c=>{capture.stderr+=c;if(capture.stderr.length>65536)child.kill('SIGKILL');});
    child.stdin.end(typeof input==='string'?input:JSON.stringify(input));

@@ -77,14 +77,21 @@ test('unreviewed SDK is refused before loading layout code or creating scenario 
   }
 });
 
-test('explicit opt-in owned-loopback actual automation CLI/SDK acceptance', { skip: !enabled, timeout: 180000 }, async t => {
+test('cancelled acceptance refuses to start another scenario', async () => {
+  const reason = new Error('acceptance cancelled');
+  await assert.rejects(acceptance('/unused', '/unused', undefined, AbortSignal.abort(reason)), reason);
+});
+
+// This is the aggregate deadline for 23 sequential scenarios with multiple
+// CLI launches each. Every child still has its independent 30-second ceiling.
+test('explicit opt-in owned-loopback actual automation CLI/SDK acceptance', { skip: !enabled, timeout: 600_000 }, async t => {
   // This selector belongs to the trusted test operator, never to an automation event.
   // Copy a declared installed dependency closure here to test a packed layout offline.
   const layout = resolve(process.env.CLANKERS_AUTOMATION_PACKAGE_ROOT ?? fileURLToPath(new URL('../', import.meta.url)));
   const evidence = process.env.CLANKERS_AUTOMATION_ACCEPTANCE_EVIDENCE ?? mkdtempSync(resolve(tmpdir(), 's8e-final-b2-evidence-'));
   const focus = process.env.S8E_ACCEPTANCE_FOCUS;
   assert.ok(focus === undefined || focus === 'quota-outcome');
-  const result = await acceptance(layout, evidence, focus);
+  const result = await acceptance(layout, evidence, focus, t.signal);
   for (const scenario of result.results) await t.test(scenario.name, () => assert.equal(scenario.pass, true, scenario.error));
   assert.equal(result.failed, 0);
   assert.equal(result.passed, focus === 'quota-outcome' ? 5 : 23);

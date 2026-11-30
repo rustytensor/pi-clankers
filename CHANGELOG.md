@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.14] - 2026-11-30
+
+### Fixed
+- bound the full automation suite and stop launches on test cancellation.
+
 ## [2.1.13] - 2026-11-30
 
 ### Fixed
