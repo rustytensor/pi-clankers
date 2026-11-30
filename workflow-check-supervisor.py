@@ -664,6 +664,15 @@ def main():
                     parent_eof_observed = True
                     ownership_lost = True
                     raise RuntimeError('durable parent EOF observed before child launch')
+        if CANCEL_REQUESTED:
+            report["cancelled"] = True
+            report["cleanup"] = {"attempted": False, "outcome": "not_needed"}
+            if durable:
+                write_receipt_atomic(durable, report["cleanup"], False, False,
+                                     {"parentEofObserved": False, "ownershipLost": False, "uncertain": False})
+            report["supervisorOk"] = True
+            write_report(report)
+            return
         proc = subprocess.Popen([executable] + argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                                 close_fds=True)

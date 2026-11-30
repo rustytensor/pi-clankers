@@ -136,6 +136,21 @@ test('mid-run abort terminates process group after checked process starts', asyn
   });
 });
 
+test('supervisor cancellation observed before Popen skips command launch', async () => {
+  const output = await runPythonProbe(`
+import runpy, signal
+g = runpy.run_path(${JSON.stringify(supervisorPath)})['main'].__globals__
+g['read_initial_config'] = lambda: dict(executable='/bin/true', cwd='/', timeoutMs=1000, outputBytes=1024)
+g['write_ready'] = lambda: signal.raise_signal(signal.SIGUSR1)
+g['write_report'] = lambda r: print(r['cancelled'], r['cleanup']['outcome'], r['supervisorOk'])
+def forbidden(*a, **kw):
+    raise AssertionError('unexpected command launch')
+g['subprocess'].Popen = forbidden
+g['main']()
+`);
+  assert.equal(output.trim(), 'True not_needed True');
+});
+
 test('early abort before supervisor readiness is queued and cleans up owned process', async () => {
   await withTmp(async (dir) => {
     const survived = join(dir, 'early-survived');
@@ -147,8 +162,7 @@ test('early abort before supervisor readiness is queued and cleans up owned proc
       const result = await promise;
       assert.equal(result.passed, false, JSON.stringify(result));
       assert.equal(result.cancelled, true, JSON.stringify(result));
-      assert.equal(result.cleanup.attempted, true, JSON.stringify(result));
-      assert.equal(result.cleanup.outcome, 'ok', JSON.stringify(result));
+      assert.equal(result.cleanup.outcome, result.cleanup.attempted ? 'ok' : 'not_needed', JSON.stringify(result));
     }
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 900));
     await assert.rejects(access(survived, constants.F_OK));
@@ -169,8 +183,7 @@ test('delayed supervisor readiness queues early abort until owned child cleanup 
     const result = await promise;
     assert.equal(result.passed, false, JSON.stringify(result));
     assert.equal(result.cancelled, true, JSON.stringify(result));
-    assert.equal(result.cleanup.attempted, true, JSON.stringify(result));
-    assert.equal(result.cleanup.outcome, 'ok', JSON.stringify(result));
+    assert.equal(result.cleanup.outcome, result.cleanup.attempted ? 'ok' : 'not_needed', JSON.stringify(result));
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 900));
     await assert.rejects(access(survived, constants.F_OK));
   });
