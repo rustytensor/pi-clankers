@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.6] - 2026-11-30
+
+### Fixed
+- Pausing an admitted native workflow unit before dispatch records settled cancellation in the recovery journal rather than leaving an unresolved intent.
+
 ## [2.1.5] - 2026-11-30
 
 ### Fixed

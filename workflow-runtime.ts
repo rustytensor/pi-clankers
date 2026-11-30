@@ -1344,7 +1344,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
       let recoveryOpId: string | undefined;
       if (recoveryEnabled) { assertRecoveryOwner(); recoveryOpId = recoveryAdmissionIntent(run, spec, unit, 'native'); }
       run.admissions++; validateRunRecovery(run); unit.status = 'running'; unit.cleanupSettled = false; run.cleanupSettled = false;
-      active.set(key, { run, unit, controller }); stamp(run); persist(); assertAdmission();
+      active.set(key, { run, unit, controller }); stamp(run); persist();
       const onIdentity = (identity: WorkflowNativeIdentity) => {
         workflowAssert(identityValid(identity) && !unit.native, 'Missing/duplicate/invalid native identity');
         workflowAssert(!state.runs.some(r => workflowStepEntries(r).some(({ step: s }) => s.units.some(u => u !== unit && !u.reusedFrom && u.native && (u.native.runId === identity.runId || u.native.taskId === identity.taskId)))), 'Native identity collision');
@@ -1370,13 +1370,12 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
         if (unit.cleanupSettled) active.delete(key); // Unknown cleanup retains ownership and its permit.
         else cleanupUncertain = true;
         if (owners.get(container) !== owner || authorityLost) return; // Old completion cannot publish into a recovered/new owner.
-        if (!invoked && unit.cleanupSettled && run.status === 'paused') {
-          unit.status = 'queued'; delete unit.error; outputStep(spec, step); stamp(run); finishRun(run); persist(); return;
-        }
+        const pausedBeforeDispatch = !invoked && unit.cleanupSettled && run.status === 'paused';
         try {
           workflowAssert(['completed', 'failed', 'cancelled', 'unverified'].includes(outcome.status), 'Invalid native outcome status');
           if (outcome.identity) workflowAssert(unit.native && workflowHash(outcome.identity) === workflowHash(unit.native), 'Native outcome identity mismatch');
           if (!unit.cleanupSettled) { unit.status = 'unverified'; unit.error = diagnostic ?? 'Native cleanup not proven settled'; }
+          else if (pausedBeforeDispatch) { unit.status = 'queued'; delete unit.error; }
           else if (controller.signal.aborted || run.status === 'cancelling') { unit.status = 'cancelled'; }
           else if (outcome.status !== 'completed') { unit.status = outcome.status; unit.error = diagnostic ?? 'Native unit did not complete'; }
           else {
@@ -1399,7 +1398,7 @@ export function createWorkflowService(container: ClankersStateContainer, port: W
         if (recoveryEnabled) {
           try {
             const evidence = { identity: unit.native ?? null, outcome: { status: outcome.status, cleanupSettled: unit.cleanupSettled, diagnostic: diagnostic ?? null }, result: unit.result !== undefined ? { hash: workflowHash(unit.result) } : null };
-            recoveryAdmissionResult(run, recoveryOpId, unit.status === 'completed' ? 'completed' : unit.status === 'cancelled' ? 'cancelled' : unit.status === 'unverified' ? 'uncertain' : 'failed', unit.cleanupSettled ? 'settled' : 'uncertain', evidence);
+            recoveryAdmissionResult(run, recoveryOpId, unit.status === 'completed' ? 'completed' : pausedBeforeDispatch || unit.status === 'cancelled' ? 'cancelled' : unit.status === 'unverified' ? 'uncertain' : 'failed', unit.cleanupSettled ? 'settled' : 'uncertain', evidence);
             validateRunRecovery(run);
           } catch (error) { unit.status = 'unverified'; unit.cleanupSettled = false; cleanupUncertain = true; unit.error = errorText(error); }
         }

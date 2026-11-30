@@ -37,6 +37,29 @@ test('authorized start ensures writer and checkpoints before native effect order
   service.dispose();
 });
 
+test('pause between native intent publication and dispatch settles the unused intent', async () => {
+  const events: string[] = [], c = container();
+  const service = createWorkflowService(c, okPort(events), { recovery: recovery(events) });
+  let paused = false;
+  const unsubscribe = c.subscribe!(state => {
+    const run = (state.extensions.workflows as { runs: WorkflowRun[] } | undefined)?.runs[0];
+    if (paused || !run?.recovery?.operations.length) return;
+    paused = true;
+    queueMicrotask(() => { void service.execute({ action: 'workflows.pause', workflowRunId: run.workflowRunId }); });
+  });
+  try {
+    await service.execute({ action: 'workflows.define', definition: def });
+    const reply = await service.execute({ action: 'workflows.start', definitionId: def.id, inputs: { x: 'a' } });
+    await service.drain();
+    const run = service.get(reply.view!.workflowRunId)!;
+    assert.equal(run.status, 'paused');
+    assert.equal(run.steps[0].units[0].status, 'queued');
+    assert.equal(run.recovery!.operations[0].result?.cleanup, 'settled');
+    assert.equal(run.recovery!.operations[0].result?.status, 'cancelled');
+    assert(!events.includes('effect'));
+  } finally { unsubscribe(); service.dispose(); }
+});
+
 test('post-result persist failure retains intent and closes further admission without retrying save', async () => {
   const events: string[] = [];
   const c = container(), update = c.update.bind(c);
