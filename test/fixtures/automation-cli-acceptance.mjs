@@ -64,13 +64,18 @@ export async function acceptance(layout,evidence,focus) {
  assert.ok(focus===undefined||focus==='quota-outcome'||focus==='lifecycle-proof','unsupported acceptance focus');
  const lifecycleScenarios=new Set(['happy-duplicate-conflict-inspection','quota-42-read3x21','monotonic-deadline']);
  const quotaScenarios=new Set(['exact-read-byte-boundary','exact-cumulative-read-boundary','cumulative-read-cap','provider-preparation-cap','quota-42-read3x21']);
- layout=path.resolve(layout);fs.mkdirSync(evidence,{recursive:true,mode:0o700});
+ layout=path.resolve(layout);
+ // Refuse an unreviewed installation before importing layout code or starting scenarios.
+ const sdk=JSON.parse(fs.readFileSync(path.join(layout,'node_modules/@earendil-works/pi-coding-agent/package.json'),'utf8'));
+ assert.equal(sdk.name,'@earendil-works/pi-coding-agent');
+ const sdkVersion=sdk.version;
+ assert.ok(['1.0.0','1.0.4'].includes(sdkVersion),`Unreviewed SDK ${sdkVersion}; obtain a fresh acceptance grant.`);
+ fs.mkdirSync(evidence,{recursive:true,mode:0o700});
  const require=createRequire(layout+'/package.json');const {createJiti}=require('jiti');const jiti=createJiti(import.meta.url,{fsCache:false});
  const {computeAutomationProfileHash}=await jiti.import(layout+'/automation-profile.ts');
  const {workflowHash,validateWorkflowDefinition,workflowRecoverySourceContract,workflowRecoveryDependencyHash}=await jiti.import(layout+'/workflow-model.ts');
  const {classifyRecoveryOperation}=await jiti.import(layout+'/workflow-recovery.ts');
  const sourceContract=workflowRecoverySourceContract();assert.deepEqual(sourceContract,{knownHash:null,explicitUnknown:true});
- const sdkVersion=JSON.parse(fs.readFileSync(layout+'/node_modules/@earendil-works/pi-coding-agent/package.json')).version;
  const results=[],owned=[];
  async function scenario(name,options={},execute) {
   if(focus==='quota-outcome'&&!quotaScenarios.has(name))return;

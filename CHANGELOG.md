@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.11] - 2026-11-30
+
+### Fixed
+- reject unreviewed SDKs before loading automation acceptance code.
+
 ## [2.1.10] - 2026-11-30
 
 ### Fixed

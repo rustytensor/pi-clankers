@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,6 +58,23 @@ test('pure quota evidence rejects invalid IDs, counts, text, budget and refusal'
   }
 });
 
+test('unreviewed SDK is refused before loading layout code or creating scenario evidence', async () => {
+  const root = mkdtempSync(resolve(tmpdir(), 'clankers-sdk-preflight-'));
+  const key = 'CLANKERS_WORKFLOW_AUTOMATION_ACCEPTANCE', saved = process.env[key];
+  try {
+    const pkg = resolve(root, 'node_modules/@earendil-works/pi-coding-agent');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(resolve(pkg, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent', version: '0.0.0-unreviewed' }));
+    process.env[key] = 'parent-approved';
+    const evidence = resolve(root, 'evidence');
+    await assert.rejects(acceptance(root, evidence), /Unreviewed SDK 0\.0\.0-unreviewed/);
+    assert.equal(existsSync(evidence), false);
+  } finally {
+    if (saved === undefined) delete process.env[key]; else process.env[key] = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('explicit opt-in owned-loopback actual automation CLI/SDK acceptance', { skip: !enabled, timeout: 180000 }, async t => {
   // This selector belongs to the trusted test operator, never to an automation event.
   // Copy a declared installed dependency closure here to test a packed layout offline.
@@ -69,5 +86,4 @@ test('explicit opt-in owned-loopback actual automation CLI/SDK acceptance', { sk
   for (const scenario of result.results) await t.test(scenario.name, () => assert.equal(scenario.pass, true, scenario.error));
   assert.equal(result.failed, 0);
   assert.equal(result.passed, focus === 'quota-outcome' ? 5 : 23);
-  assert.ok(['1.0.0', '1.0.4'].includes(result.sdkVersion), `Unreviewed SDK ${result.sdkVersion}; obtain a fresh acceptance grant.`);
 });
