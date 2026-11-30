@@ -43,8 +43,8 @@ Linux Pi **1.7.0** executable, not the checkout's SDK CLI. The gate packs the
 commit, provisions its production dependencies from the offline npm cache, and
 starts regular and fullscreen Pi in real PTYs. First, fresh hosts discover
 Clankers through the packed package manifest and answer `/clankers status`.
-Then a separate host probe in each mode starts in automatic mode,
-cancels a tmux worker during a scripted loopback request, verifies settlement
+Then a separate host probe in each mode starts in automatic mode, compiles and
+saves a bounded script and checks its executed aggregate report, cancels a tmux worker during a scripted loopback request, verifies settlement
 and clean close, then switches to manual via the slash command and reloads
 with persistence enabled. No external model, credentials, or checkout are
 available to the host. A nonzero exit is not a pass.

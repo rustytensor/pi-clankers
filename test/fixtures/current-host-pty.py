@@ -84,6 +84,9 @@ def exercise(mode, discovery=False):
         else:
             startup = wait_for('compiled TUI startup', lambda: read('startup'))
             assert startup['automation'] == 'automatic', startup
+            send('/gate-script')
+            script = wait_for('compiled workflow result', lambda: read('script'))
+            assert script.get('completed') and script['report'] == {'answer': 42}, script
             send('/gate-worker')
             worker = wait_for('streaming worker cancellation and clean close', lambda: read('worker'), 50)
             send('/clankers mode manual')
@@ -91,7 +94,7 @@ def exercise(mode, discovery=False):
             send('/reload')
             reload = wait_for('manual mode after reload', lambda: read('reload'))
             assert reload['automation'] == 'manual', reload
-            evidence = dict(mode=mode, **startup, reloaded=reload['automation'], worker=worker)
+            evidence = dict(mode=mode, **startup, reloaded=reload['automation'], worker=worker, script=script)
         send('/gate-finish')
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and poll():

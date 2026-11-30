@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { delimiter, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORKFLOW_SCRIPT_LIMITS as L, type WorkflowScriptDiagnostic, type WorkflowScriptPhase, type WorkflowScriptStepSource } from './workflow-script-format.js';
 
@@ -42,7 +43,13 @@ export function createWorkflowScriptParser() {
     active = job;
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(process.execPath, [`--max-old-space-size=${L.heapMiB}`, fileURLToPath(new URL('./workflow-script-compiler.mjs', import.meta.url))], {
+      // The compiled Pi executable is not a Node interpreter. Resolve Node in
+      // the parent only; never pass the host's PATH or loader options on.
+      const bun = (globalThis as { Bun?: { which(name: string, options: { PATH: string }): string | null } }).Bun;
+      const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute).join(delimiter);
+      const node = bun ? (path && bun.which('node', { PATH: path })) : process.execPath;
+      if (!node || !isAbsolute(node)) { finish(job, failure('process', 'Workflow script compilation requires Node on PATH')); return; }
+      child = spawn(node, [`--max-old-space-size=${L.heapMiB}`, fileURLToPath(new URL('./workflow-script-compiler.mjs', import.meta.url))], {
         shell: false, env: { LANG: 'C', TZ: 'UTC' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
         cwd: fileURLToPath(new URL('.', import.meta.url)),
       });

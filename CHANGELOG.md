@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.17] - 2026-11-30
+
+### Fixed
+- Workflow script compilation on compiled Pi now launches Node rather than the Pi binary. The packed-host gate compiles, saves, executes and verifies an aggregate report.
+
 ## [2.1.16] - 2026-11-30
 
 ### Fixed

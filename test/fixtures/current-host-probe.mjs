@@ -24,6 +24,27 @@ export default function probe(pi) {
     assert.equal(executable, '/usr/lib/pi-coding-agent/pi');
     record(event.reason, { executable, automation: owner.control.getState().mode.automation });
   });
+  pi.registerCommand('gate-script', { description: 'Compile, save and run a bounded aggregate script', async handler() {
+    try {
+      const exec = async action => {
+        const reply = await owner.control.execute(action);
+        assert(reply.ok, JSON.stringify(reply));
+        return reply.data;
+      };
+      const source = `workflow({id:'host-script',label:'Host script',inputSchema:{type:'object',properties:{},additionalProperties:false}},()=>{
+        const proof=aggregate('proof',{operation:'collect',inputs:{answer:value(42)}});
+      });`;
+      const compiled = await exec({ action: 'workflows.scripts.compile', source });
+      await exec({ action: 'workflows.scripts.save', source });
+      const saved = await exec({ action: 'workflows.scripts.inspect', definitionId: 'host-script' });
+      assert.deepEqual(saved.definition, compiled.definition);
+      const { view } = await exec({ action: 'workflows.start', definitionId: 'host-script', inputs: {} });
+      await owner.control.drain();
+      const { report } = await exec({ action: 'workflows.report', workflowRunId: view.workflowRunId });
+      assert.deepEqual(report, { answer: 42 });
+      record('script', { completed: true, report, workflowRunId: view.workflowRunId });
+    } catch (error) { record('script', { error: String(error).slice(0, 2000) }); }
+  } });
   pi.registerCommand('gate-worker', { description: 'Cancel an isolated worker during one scripted loopback request', async handler() {
     const sdkModulePath = resolveWorkerSdk();
     const root = '/gate/package/node_modules/pi-clankers-worker-sdk';

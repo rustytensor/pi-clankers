@@ -51,6 +51,22 @@ test('owned real parser launches no shell/inherited env or execArgv, then reaps 
   }
 });
 
+test('compiled host refuses relative-only PATH without spawning the Pi executable', async () => {
+  const owner = createWorkflowScriptParser(), previous = process.env.PATH;
+  try {
+    Object.defineProperty(globalThis, 'Bun', { configurable: true, value: { which: () => assert.fail('empty search path') } });
+    process.env.PATH = '.';
+    await withSpawn(() => assert.fail('must not spawn'), async () => {
+      assert.deepEqual(await owner.parse(source), { ok: false, diagnostics: [{ code: 'process', message: 'Workflow script compilation requires Node on PATH' }] });
+      assert.equal(owner.inspect().active, 0);
+    });
+  } finally {
+    Reflect.deleteProperty(globalThis, 'Bun');
+    if (previous === undefined) delete process.env.PATH; else process.env.PATH = previous;
+    owner.dispose(); await owner.drain();
+  }
+});
+
 test('one active + four queued, preabort/queued abort, cancellation retains permit until close', async () => {
   const children: FakeChild[] = [], owner = createWorkflowScriptParser();
   await withSpawn(()=>{const c=new FakeChild();children.push(c);return c;},async()=>{
