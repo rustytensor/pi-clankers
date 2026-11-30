@@ -6,6 +6,19 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { createTmuxWorker, TmuxLaunchError, type TmuxLaunchOptions } from '../tmux-runner.js';
 
+test('failure to allocate a worker directory does not retain an admission slot', async () => {
+  const root = await fs.mkdtemp('/tmp/tmux-allocation-');
+  try {
+    const base = join(root, 'not-a-directory');
+    await fs.writeFile(base, '');
+    await assert.rejects(createTmuxWorker({ rootDir: base, agentDir: root, cwd: root } as TmuxLaunchOptions), error => {
+      assert.ok(error instanceof TmuxLaunchError);
+      assert.deepEqual(error.cleanup, { closed: true, errors: [] });
+      return true;
+    });
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
 test('revocation immediately after mkdtemp leaves zero worker directories and children', async () => {
   const root = await fs.mkdtemp('/srv/devops/scratch/tmux-early-cleanup-');
   const original = { mkdtemp: fs.mkdtemp, rmdir: fs.rmdir, spawn: childProcess.spawn };

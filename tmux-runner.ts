@@ -134,7 +134,6 @@ async function launchTmuxWorker(options: TmuxLaunchOptions): Promise<TmuxWorkerH
     try { if (!firstPromptAccepted) parentAdmission?.(); }
     catch { throw new Error('Tmux parent admission revoked'); }
   };
-  assertAdmission();
   // Startup only: never wrap cleanup, reaping, close requests or cleanup commands.
   const admitted = async <T>(operation: () => Promise<T>): Promise<T> => {
     assertAdmission();
@@ -142,16 +141,23 @@ async function launchTmuxWorker(options: TmuxLaunchOptions): Promise<TmuxWorkerH
     assertAdmission();
     return result;
   };
-  if (process.platform !== 'linux' || !process.getuid) throw new Error('Tmux worker requires Linux /proc supervision');
-  if (options.fallbackModels !== undefined && !options.modelSelection) throw new Error('Fallback selection must be frozen before launch');
-  const base = options.rootDir ?? join(options.agentDir, 'clankers', 'tmux');
-  if (!isAbsolute(base) || /[\0\r\n]/.test(base)) throw new Error('Invalid tmux root');
-  await admitted(() => mkdir(base, { recursive: true, mode: 0o700 }));
-  if (await admitted(() => realpath(base)) !== base) throw new Error('Tmux root must be canonical');
-  await admitted(() => privateArtifact(base, 'directory'));
-  // Capture the newly owned directory before any post-await admission fence.
-  assertAdmission();
-  const runDir = await mkdtemp(join(base, 'worker-'));
+  let runDir: string;
+  try {
+    assertAdmission();
+    if (process.platform !== 'linux' || !process.getuid) throw new Error('Tmux worker requires Linux /proc supervision');
+    if (options.fallbackModels !== undefined && !options.modelSelection) throw new Error('Fallback selection must be frozen before launch');
+    const base = options.rootDir ?? join(options.agentDir, 'clankers', 'tmux');
+    if (!isAbsolute(base) || /[\0\r\n]/.test(base)) throw new Error('Invalid tmux root');
+    await admitted(() => mkdir(base, { recursive: true, mode: 0o700 }));
+    if (await admitted(() => realpath(base)) !== base) throw new Error('Tmux root must be canonical');
+    await admitted(() => privateArtifact(base, 'directory'));
+    // Capture the newly owned directory before any post-await admission fence.
+    assertAdmission();
+    runDir = await mkdtemp(join(base, 'worker-'));
+  } catch {
+    // No per-worker directory, handle or child exists until mkdtemp succeeds.
+    throw new TmuxLaunchError(true, false);
+  }
   const socketPath = join(runDir, 'control.sock');
   const serverSocket = join(runDir, 'tmux.sock');
   let earlyDirectory: { dev: number; ino: number } | undefined;
