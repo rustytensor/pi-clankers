@@ -157,7 +157,7 @@ export function renderStatusLine(state: ClankersState, options: RenderOptions = 
   const tasks = recordValues(snapshot.tasks);
   const teams = recordValues(snapshot.teams);
   const intervention = snapshot.mode?.activeIntervention;
-  const controller = snapshot.mode?.controller ?? 'operator';
+  const controller = snapshot.mode?.controller ?? 'unknown';
   const runningAgents = agents.filter((agent) => agent.status === 'running').length;
   const runningTeams = teams.filter((team) => team.status === 'running').length;
   const unhealthy = [...agents, ...teams].filter(hasUnhealthyRuntime).length;
@@ -165,7 +165,7 @@ export function renderStatusLine(state: ClankersState, options: RenderOptions = 
   const latestActivity = renderLatestRuntimeActivity([...agents, ...teams]);
   const activity = latestActivity ? ` | last ${latestActivity}` : '';
   const control = `control ${controller}`;
-  const mode = `mode ${snapshot.mode?.automation ?? 'manual'}`;
+  const mode = `mode ${snapshot.mode?.automation ?? 'unknown'}`;
   const activeIntervention = intervention
     ? ` | intervention ${intervention.kind} ${intervention.targetId} (${renderInterventionMessagePreview(intervention.message)})`
     : ' | no active intervention';
@@ -308,9 +308,9 @@ function isRenderPermissionRequest(value: unknown): value is ClankersPermissionR
     && typeof value.createdAt === 'string';
 }
 
-function getInterventionTargetIds(mode: ClankersState['mode'] = { automation: 'manual', interventionEnabled: true, controller: 'operator' } as ClankersState['mode']): Set<string> {
+function getInterventionTargetIds(mode?: ClankersState['mode']): Set<string> {
   const targetIds = new Set<string>();
-  const targetId = mode.activeIntervention?.targetId;
+  const targetId = mode?.activeIntervention?.targetId;
 
   if (targetId) {
     targetIds.add(targetId);

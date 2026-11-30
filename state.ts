@@ -11,9 +11,9 @@ const MAX_EXTENSION_CLONE_DEPTH = 64;
 const MAX_EXTENSION_CLONE_WORK = 100_000;
 
 const DEFAULT_MODE: PermissionModeState = {
-  automation: 'manual',
+  automation: 'automatic',
   interventionEnabled: true,
-  controller: 'operator',
+  controller: 'automation',
 };
 
 const BUILTIN_AGENT_DEFINITIONS: Record<string, ClankersAgentDefinition> = {

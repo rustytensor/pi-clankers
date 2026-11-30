@@ -258,7 +258,7 @@ function createFakePiEventBus(): FakePiEventBus {
   return eventBus;
 }
 
-test('createClankersState provides deterministic v0.2.0 defaults', () => {
+test('createClankersState provides deterministic defaults', () => {
   const state = createClankersState();
 
   assert.equal(state.schemaVersion, CLANKERS_STATE_SCHEMA_VERSION);
@@ -269,7 +269,7 @@ test('createClankersState provides deterministic v0.2.0 defaults', () => {
   assert.deepEqual(state.teams, {});
   assert.deepEqual(state.tree, {});
   assert.deepEqual(state.events, []);
-  assert.deepEqual(state.mode, { automation: 'manual', interventionEnabled: true, controller: 'operator' });
+  assert.deepEqual(state.mode, { automation: 'automatic', interventionEnabled: true, controller: 'automation' });
   assert.deepEqual(state.agentDefinitions, {});
   assert.deepEqual(state.metadata, { createdAt: '1970-01-01T00:00:00.000Z', updatedAt: '1970-01-01T00:00:00.000Z', resetCount: 0, source: undefined, labels: undefined, extensions: undefined });
   assert.deepEqual(resetClankersState(), state);
@@ -916,12 +916,12 @@ test('registration.state exposes event snapshots, not a write channel', () => {
       message: 'external mutation',
       createdAt: '2026-04-30T00:00:00.000Z',
     });
-    firstSnapshot.mode.automation = 'automatic';
+    firstSnapshot.mode.automation = 'manual';
 
     const secondSnapshot = registration.state;
     assert.equal(secondSnapshot.events.length, 1);
     assert.equal(secondSnapshot.events[0]?.message, `Clankers v${CLANKERS_EXTENSION_VERSION} internal patch unavailable; command surface registered`);
-    assert.equal(secondSnapshot.mode.automation, 'manual');
+    assert.equal(secondSnapshot.mode.automation, 'automatic');
 
     secondSnapshot.events[0]!.message = 'mutated second snapshot';
     assert.equal(registration.state.events[0]?.message, `Clankers v${CLANKERS_EXTENSION_VERSION} internal patch unavailable; command surface registered`);
@@ -1607,8 +1607,8 @@ test('createClankersCommandHandler applies mode status transitions and revert', 
   const readOnlyStatus = readOnlyHandler('/clankers mode status');
   assert.equal(readOnlyStatus.ok, true);
   assert.ok(readOnlyStatus.output.includes(`clankers v${CLANKERS_EXTENSION_VERSION} command surface`));
-  assert.ok(readOnlyStatus.output.includes('control operator'));
-  assert.ok(readOnlyStatus.output.includes('mode manual'));
+  assert.ok(readOnlyStatus.output.includes('control automation'));
+  assert.ok(readOnlyStatus.output.includes('mode automatic'));
   assert.ok(readOnlyStatus.output.includes('no active intervention'));
 
   assert.equal(readOnlyHandler('/clankers mode manual').ok, false);
@@ -1625,8 +1625,8 @@ test('createClankersCommandHandler applies mode status transitions and revert', 
 
   const status = handler('/clankers mode status');
   assert.equal(status.ok, true);
-  assert.ok(status.output.includes('control operator'));
-  assert.ok(status.output.includes('mode manual'));
+  assert.ok(status.output.includes('control automation'));
+  assert.ok(status.output.includes('mode automatic'));
   assert.ok(status.output.includes('no active intervention'));
 
   const beforeInvalidMode = container.snapshot();
@@ -1812,8 +1812,8 @@ test('render surfaces expose control intervention status tree markers and help s
   const idleStatus = renderStatusLine(idleState, { width: 240 });
   const idleHelp = renderHelp(idleState, { width: 240 });
 
-  assert.ok(idleStatus.includes('control operator'));
-  assert.ok(idleStatus.includes('mode manual'));
+  assert.ok(idleStatus.includes('control automation'));
+  assert.ok(idleStatus.includes('mode automatic'));
   assert.ok(idleStatus.includes('no active intervention'));
   assert.equal(idleHelp.split('\n')[0], `clankers v${CLANKERS_EXTENSION_VERSION} command-surface scaffold`);
   assert.ok(idleHelp.includes('Control syntax: /clankers mode status|manual|assisted|automatic|revert [reason]'));
@@ -3099,7 +3099,7 @@ test('registered Pi command handlers mutate extension and shared lifecycle state
     assert.deepEqual(runtimeEvents.map((event) => event.action), ['create', 'start', 'progress', 'stop', 'create', 'start', 'progress', 'stop']);
     assert.deepEqual(runtimeEvents.map((event) => event.createdAt), commandTimestamps);
     assert.deepEqual(runtimeEvents.map((event) => event.revision), [2, 3, 4, 5, 6, 7, 8, 9]);
-    assert.ok(runtimeEvents.every((event) => event.mode?.automation === 'manual'));
+    assert.ok(runtimeEvents.every((event) => event.mode?.automation === 'automatic'));
     assert.ok(runtimeEvents.every((event) => event.mode?.interventionEnabled === true));
     assert.notEqual(runtimeEvents[0]?.createdAt, '1970-01-01T00:00:00.000Z');
     assert.equal(sharedState.agents.worker?.label, extensionState.agents.worker?.label);
@@ -3214,7 +3214,7 @@ test('registered Pi mode and intervention commands sync extension and shared sta
       '2026-05-03T03:02:00.000Z',
     ]);
     assert.deepEqual(finalEvents.map((event) => event.message), [
-      'mode transition manual/operator -> automatic/automation: hands off',
+      'mode transition automatic/automation -> automatic/automation: hands off',
       'intervention recorded: leader leader',
       'mode transition automatic/operator -> assisted/operator: operator-review',
     ]);

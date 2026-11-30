@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-30
+
+### Changed
+- New state defaults to automatic mode with intervention enabled; saved modes are unchanged.
+
 ## [2.0.3] - 2026-11-28
 
 ### Fixed
