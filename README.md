@@ -49,7 +49,13 @@ Then a separate host probe in each mode starts in automatic mode, compiles and
 saves a bounded script and checks its executed aggregate report, cancels a tmux worker during a scripted loopback request, verifies settlement
 and clean close, then switches to manual via the slash command and reloads
 with persistence enabled. No external model, credentials, or checkout are
-available to the host. A nonzero exit is not a pass.
+available to the host. A separate crash test waits for a native workflow's
+loopback stream and visible background activity, kills and reaps its Pi process,
+then launches a fresh Pi against the same snapshot. It requires the original
+unit to remain unverified, with unchanged snapshot bytes, no new provider
+request and ordinary resume/retry refused. This tests recovery inspection
+without trusted settlement evidence, not authorization of a new recovery run.
+A nonzero exit is not a pass.
 
 The final JSON identifies the commit, archive SHA-256, running executable,
 worker SDK version, and result for each mode. For an uncommitted change use

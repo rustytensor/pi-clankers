@@ -16,7 +16,7 @@ function record(key, data) {
 }
 
 export default function probe(pi) {
-  const owner = register(pi, { persistence: { enabled: true, snapshotFile: process.cwd() + '/state.json' } });
+  const owner = register(pi, { persistence: { enabled: true, snapshotFile: process.cwd() + '/state.json' }, recovery: { enabled: true } });
   pi.on('session_start', (event, ctx) => {
     assert.equal(ctx.mode, 'tui');
     assert(ctx.hasUI && process.stdin.isTTY && process.stdout.isTTY);
@@ -24,13 +24,42 @@ export default function probe(pi) {
     assert.equal(executable, '/usr/lib/pi-coding-agent/pi');
     record(event.reason, { executable, automation: owner.control.getState().mode.automation });
   });
+  const execute = async action => {
+    const reply = await owner.control.execute(action);
+    assert(reply.ok, JSON.stringify(reply));
+    return reply.data;
+  };
+  pi.registerCommand('gate-interrupt', { description: 'Start a real native workflow for the crash gate', async handler() {
+    try {
+      await execute({action:'agents.create', id:'gate-reader', model:'gate/hold:off', prompt:'Read only.', tools:['read']});
+      const source = `workflow({id:'restart',label:'Restart proof',inputSchema:{type:'object',properties:{},additionalProperties:false}},()=>{
+        const held=native('held',{agentId:'gate-reader',prompt:'Return a JSON string.',inputs:{},outputSchema:{type:'string',maxLength:64}});
+      });`;
+      await execute({action:'workflows.scripts.save', source});
+      const {view} = await execute({action:'workflows.start', definitionId:'restart', inputs:{}});
+      record('original', {workflowRunId:view.workflowRunId});
+    } catch (err) { record('original', {error:String(err)}); }
+  } });
+  pi.registerCommand('gate-recover', { description: 'Inspect the interrupted workflow without authorizing work', async handler() {
+    try {
+      const {workflowRunId} = JSON.parse(readFileSync('original.json','utf8'));
+      const runs = () => owner.control.getState().extensions.workflows.runs;
+      const recovered = runs().find(r => r.workflowRunId === workflowRunId);
+      assert(recovered?.recovered && recovered.status === 'needs-attention' && !recovered.cleanupSettled);
+      const unit = recovered.steps[0].units.find(unit => unit.status === 'unverified' && unit.native);
+      assert(unit, 'Expected the interrupted native unit');
+      await execute({action:'workflows.recovery.inspect', workflowRunId});
+      const {assessment} = await execute({action:'workflows.recovery.prepare', workflowRunId});
+      assert(assessment.blocked.some(reason => reason.includes('native-settlement-unknown')), JSON.stringify(assessment));
+      for (const action of ['workflows.resume','workflows.retry']) assert.equal((await owner.control.execute({action, workflowRunId})).ok, false);
+      assert.deepEqual(owner.control.workflowApprovals.inspect(), []);
+      assert.equal(runs().length, 1);
+      record('recovered', {workflowRunId, status:recovered.status, native:unit.native, sourceHash:recovered.definition.authoring.sourceHash, cleanupSettled:false, noReplay:true});
+    } catch (err) { record('recovered', {error:String(err)}); }
+  } });
   pi.registerCommand('gate-script', { description: 'Compile, save and run a bounded aggregate script', async handler() {
     try {
-      const exec = async action => {
-        const reply = await owner.control.execute(action);
-        assert(reply.ok, JSON.stringify(reply));
-        return reply.data;
-      };
+      const exec = execute;
       const source = `workflow({id:'host-script',label:'Host script',inputSchema:{type:'object',properties:{},additionalProperties:false}},()=>{
         const proof=aggregate('proof',{operation:'collect',inputs:{answer:value(42)}});
       });`;
