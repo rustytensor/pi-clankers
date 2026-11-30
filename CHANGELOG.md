@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.8] - 2026-11-30
+
+### Fixed
+- Native and bridge foreground waiters no longer return early during disposal while an owned session is still cleaning up.
+
 ## [2.1.7] - 2026-11-30
 
 ### Fixed

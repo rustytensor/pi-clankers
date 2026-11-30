@@ -4713,7 +4713,7 @@ function createPiSlashBridgeAdapter(
       if (!pending && !active && !stateRun) {
         return { ok: false, runId: target, message: `Unknown Clankers run: ${target}` };
       }
-      if (!active && (pending?.completed || (stateRun && isTerminalRunSnapshot(stateRun)))) {
+      if (disposed || (!active && (pending?.completed || (stateRun && isTerminalRunSnapshot(stateRun))))) {
         return { ok: false, runId: target, message: `Clankers run is already terminal: ${target}` };
       }
       closeSessionMessagesParent(options.sessionMessageService, target);
@@ -4770,7 +4770,8 @@ function createPiSlashBridgeAdapter(
           try { dispose(); } catch (error) { firstError ??= error; }
         }
       }
-      activeRuns.clear();
+      // Disposed entries cannot route messages. Their execution finally blocks
+      // remove them after result capture and SDK cleanup so awaitRun can drain.
       fallbackLaunches.clear();
       runsById.clear();
       if (firstError) throw firstError;
@@ -5020,7 +5021,8 @@ function createPiNativeAdapter(
         }
       }
       for (const activeRun of activeRuns.values()) activeRun.disposed = true;
-      activeRuns.clear();
+      // Keep the settlement promises until each run's own finally removes it.
+      // Disposed entries are not eligible for session routing.
       // Wrapped containers persist their own canonical cleanup transitions. Never
       // bypass that writer (or its poison/startup-inert guard) with an extra save.
       if (!associatedManager && !inspectStartupRecoveryBlock(persistenceManager, runtimeOptions.now)) persistenceManager?.save(container.read(), runtimeOptions.now);

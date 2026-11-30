@@ -319,6 +319,25 @@ try {
       assert.equal(disposed.filter((id) => id === cancelled.nativeSessions[0].piSessionId).length, 1);
     } finally { bindHook = undefined; resume?.(); registered.dispose(); }
   }
+  // The bridge's pending-launch waiter is released during disposal. It must
+  // still wait for the already-created native session to settle.
+  {
+    const reg = clankers.registerClankersExtension({ events: eventBus(), registerCommand() {}, registerTool() {} });
+    let resume, settled = false;
+    bindHook = () => new Promise(resolve => { resume = resolve; });
+    try {
+      await agent(reg.control, 'held');
+      const result = reg.control.execute({ action: 'run', agent: 'held', task: 'Dispose before prompt.' })
+        .finally(() => { settled = true; });
+      await until(() => !!resume, 'native session waiting at bind');
+      reg.dispose();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(settled, false, 'foreground waiter must not escape while cleanup is pending');
+      resume();
+      assert.equal((await result).ok, false);
+    } finally { bindHook = undefined; resume?.(); reg.dispose(); }
+  }
+
   // Interrupt a streaming session with an already-written user transcript.
   const beforeCancel = requests.length;
   const cancelled = await owner.execute({ action: 'run', agent: 'same', task: 'Cancel during streaming.', background: true });
