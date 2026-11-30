@@ -48,6 +48,9 @@ for (const action of ['create', 'update']) {
   const id = action === 'create' ? 'new-helper' : 'helper';
   const cases = [
     ...maxTurnsOptions.flatMap((option) => [...emptyValues, ' --label New', ' "" 2'].map((value) => ({ option, value }))),
+    { option: '--prompt', value: ' --model example' },
+    { option: '--prompt', value: ' ""' },
+    { option: '--tools', value: '' },
     { option: '--result-schema', value: ' "" \'{}\'' },
     { option: '--may-write', value: ' "" \'[]\'' },
     ...['--result-schema', '--may-write'].flatMap((option) =>

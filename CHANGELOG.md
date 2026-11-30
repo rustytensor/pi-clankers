@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-11-30
+
+### Fixed
+- Agent definition commands reject missing option values without consuming the next flag or saving an unintended prompt.
+
 ## [2.1.0] - 2026-11-30
 
 ### Changed

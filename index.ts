@@ -1960,7 +1960,8 @@ function dispatchAgentDefinitionsCommand(
 ): ClankersCommandResult {
   const snapshot = resolveClankersStateSnapshot(stateOrReader);
   const definitions = getAgentDefinitions(snapshot);
-  const tokens = tokenizeRuntimePayload(payload);
+  const quoted = new Set<number>();
+  const tokens = tokenizeRuntimePayload(payload, agentDefinitionRequiredValueOptions, quoted);
   const action = tokens[0]?.toLowerCase();
 
   if (action === 'result' || action === 'results') {
@@ -2007,7 +2008,7 @@ function dispatchAgentDefinitionsCommand(
     }
 
     const existing = action === 'create' ? undefined : getAgentDefinition(container.read(), tokens[1] ?? '');
-    const parsed = parseAgentDefinitionMutation(action, tokens.slice(1), existing);
+    const parsed = parseAgentDefinitionMutation(action, tokens, quoted, existing);
     if (!parsed.ok) {
       return parsed;
     }
@@ -2056,9 +2057,10 @@ function dispatchAgentDefinitionsCommand(
 function parseAgentDefinitionMutation(
   action: string,
   tokens: string[],
+  quoted: ReadonlySet<number>,
   existing?: ClankersAgentDefinition,
 ): { ok: false; output: string } | { ok: true; definition: ClankersAgentDefinition } {
-  const id = tokens[0];
+  const id = tokens[1];
   if (!id) {
     return { ok: false, output: 'Usage: /clankers agents create <id> --prompt <text> [--label <label>] [--model <model>] [--tools a,b]' };
   }
@@ -2070,12 +2072,17 @@ function parseAgentDefinitionMutation(
   const options = new Map<string, string | undefined>();
   let resultSchema = existing?.result_schema;
   let mayWrite = existing?.may_write;
-  for (let index = 1; index < tokens.length; index += 1) {
+  for (let index = 2; index < tokens.length; index += 1) {
     const token = tokens[index]!;
     const option = token.split('=', 1)[0]!;
     const required = agentDefinitionRequiredValueOptions.has(option);
     if (!required && !agentDefinitionValueOptions.has(option)) continue;
     const value = required ? readRequiredOptionValue(tokens, index, option) : readOptionValue(tokens, index, option);
+
+    if (!required && (value === undefined || (token === option && value.startsWith('--') && !quoted.has(index + 1)))) {
+      return { ok: false, output: `${option} requires a value.` };
+    }
+    if (option === '--prompt' && !value?.trim()) return { ok: false, output: '--prompt requires nonempty text.' };
 
     if (option === '--max-turns' || option === '--maxTurns') {
       const parsed = parsePositiveSafeIntegerOption(Number(value), option);
@@ -3603,11 +3610,12 @@ function parseLifecycleSubstateOptions(tokens: string[]): { ok: true; tokens: st
   return { ok: true, tokens: remaining, substate, substateReason };
 }
 
-function tokenizeRuntimePayload(payload: string, requiredValueOptions?: ReadonlySet<string>): string[] {
+function tokenizeRuntimePayload(payload: string, requiredValueOptions?: ReadonlySet<string>, quotedTokens?: Set<number>): string[] {
   const tokens: string[] = [];
   let current = '';
   let quote: '"' | "'" | undefined;
   let wasQuoted = false;
+  let startsQuoted = false;
   let escaping = false;
 
   const flush = () => {
@@ -3615,11 +3623,13 @@ function tokenizeRuntimePayload(payload: string, requiredValueOptions?: Readonly
     const preserveEmpty = wasQuoted && current.length === 0 && (
       requiredValueOptions ?? (/^(create|update|upsert)$/i.test(tokens[0] ?? '') ? agentDefinitionRequiredValueOptions : undefined)
     )?.has(tokens.at(-1) ?? '');
-    if (current.length > 0 || preserveEmpty) {
+    if (current.length > 0 || preserveEmpty || (wasQuoted && quotedTokens)) {
+      if (startsQuoted) quotedTokens?.add(tokens.length);
       tokens.push(current);
     }
     current = '';
     wasQuoted = false;
+    startsQuoted = false;
   };
 
   for (const char of payload) {
@@ -3645,6 +3655,7 @@ function tokenizeRuntimePayload(payload: string, requiredValueOptions?: Readonly
 
     if (char === '"' || char === "'") {
       quote = char;
+      if (!current.length) startsQuoted = true;
       wasQuoted = true;
       continue;
     }
