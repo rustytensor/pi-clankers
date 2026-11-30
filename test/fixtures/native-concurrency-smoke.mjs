@@ -62,7 +62,7 @@ writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider:
 
 const extensionDir = join(dir, '.pi', 'extensions');
 mkdirSync(extensionDir, { recursive: true });
-writeFileSync(join(extensionDir, 'startup.js'), "export default function(pi) { pi.on('session_start', async () => { await globalThis.__clankersConcurrencyStartup?.(); }); }");
+writeFileSync(join(extensionDir, 'startup.js'), "export default function(pi) { pi.on('session_start', async (_event, ctx) => { await globalThis.__clankersConcurrencyStartup?.(ctx); }); }");
 const startupReleases = [];
 function eventBus() {
   const listeners = new Map();
@@ -180,6 +180,17 @@ try {
   assert.equal(cancelled.memberProgress.some((member) => member.agentId === 'lead'), false);
   console.log('PASS cancellation prevents queued launches and skips leader');
 
+  // An SDK extension can request an abort from inside one member's session.
+  const contexts = [];
+  globalThis.__clankersConcurrencyStartup = ctx => { contexts.push(ctx); };
+  start = requests.length;
+  await team(control, 'extension-abort', ['w0', 'w1']);
+  const inside = await control.execute({ action: 'run', agent: 'extension-abort', task: 'Hold two streams.', background: true });
+  await until(() => gates.has('slow0') && gates.has('slow1'), 'two active extension-abort streams');
+  contexts[0].abort();
+  await until(async () => (await show(control, inside.runId)).status === 'cancelled', 'extension abort settled both workers');
+  assert(!requestModels(start).includes('lead'));
+  delete globalThis.__clankersConcurrencyStartup;
   control.dispose();
 
   let bridgeTool;

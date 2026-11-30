@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.7] - 2026-11-30
+
+### Fixed
+- An extension-requested native abort now cancels streaming siblings as well as queued team members.
+
 ## [2.1.6] - 2026-11-30
 
 ### Fixed

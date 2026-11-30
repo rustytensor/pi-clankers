@@ -4098,6 +4098,10 @@ function requestPiNativeAbort(runId: string, activeRuns: PiNativeActiveRunRegist
   if (!activeRun) {
     return { ok: false, message: `No active cancellable native Clankers run: ${runId}` };
   }
+  return abortPiNativeRun(runId, activeRun);
+}
+
+function abortPiNativeRun(runId: string, activeRun: PiNativeActiveRun) {
   activeRun.cancelRequested = true;
   observeActivity(() => activeRun.activity?.cancel(runId));
   const workflow = workflowActiveAdmissions.get(activeRun);
@@ -5482,7 +5486,7 @@ async function executeSinglePiNativeAgent(
 
     if (admission) await assertContinuation();
     await session.bindExtensions({ mode: 'print', abortHandler: () => {
-      if (run.activeRun) { if (workflow) signalWorkflowAbort(run.activeRun, workflow); else { run.activeRun.cancelRequested = true; observeActivity(() => run.activeRun?.activity?.cancel(run.parentRunId)); } }
+      if (run.activeRun && !run.activeRun.cancelRequested) abortPiNativeRun(run.parentRunId, run.activeRun);
     } });
     if (workflow) assertWorkflowSession(workflow, session);
     if (admission) {
