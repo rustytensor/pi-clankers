@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-11-30
+
+### Fixed
+- Incomplete slash result selectors now return an error instead of looking up an unrelated result.
+
 ## [2.1.1] - 2026-11-30
 
 ### Fixed

@@ -1967,7 +1967,7 @@ function dispatchAgentDefinitionsCommand(
   if (action === 'result' || action === 'results') {
     try {
       const ids = action === 'result' ? [tokens[1] ?? ''] : (tokens[1] ?? '').split(',');
-      const selector = { runId: getOptionValue(tokens, '--run-id'), memberRunId: getOptionValue(tokens, '--member-run-id'), full: tokens.includes('--full') };
+      const selector = parseResultSelector(tokens.slice(2));
       const results = readAgentResults(snapshot, ids, selector, action === 'result');
       return { ok: true, output: JSON.stringify(action === 'result' ? results[0] : { results }) };
     } catch (error) { return { ok: false, output: error instanceof Error ? error.message : String(error) }; }
@@ -2156,18 +2156,21 @@ const agentDefinitionValueOptions = new Set([
 ]);
 const agentDefinitionRequiredValueOptions = new Set(['--max-turns', '--maxTurns', '--result-schema', '--may-write']);
 
-function getOptionValue(tokens: string[], name: string): string | undefined {
-  const equalsPrefix = `${name}=`;
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index]!;
-    if (token === name) {
-      return tokens[index + 1];
-    }
-    if (token.startsWith(equalsPrefix)) {
-      return token.slice(equalsPrefix.length);
-    }
+function parseResultSelector(tokens: string[]): { runId?: string; memberRunId?: string; full: boolean } {
+  const selector: { runId?: string; memberRunId?: string; full: boolean } = { full: false };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token === '--full') { selector.full = true; continue; }
+    const name = token.split('=', 1)[0]!;
+    if (name !== '--run-id' && name !== '--member-run-id') throw new Error(`Unknown result option: ${name}`);
+    const value = readRequiredOptionValue(tokens, i, name);
+    if (value === undefined) throw new Error(`${name} requires a value.`);
+    const key = name === '--run-id' ? 'runId' : 'memberRunId';
+    if (selector[key] !== undefined) throw new Error(`Duplicate result option: ${name}`);
+    selector[key] = value;
+    if (token === name) i++;
   }
-  return undefined;
+  return selector;
 }
 
 function parseCsvOption(value: string | undefined): string[] | undefined {

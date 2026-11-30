@@ -21,6 +21,19 @@ function fixture() {
   return { container, launches, command: createClankersCommandHandler(container, options) };
 }
 
+test('explicit result selectors never fall back to an unfiltered lookup', () => {
+  const { command } = fixture();
+  for (const action of ['result', 'results']) {
+    for (const name of ['--run-id', '--member-run-id']) {
+      for (const suffix of ['', '=', ' --full', ' ""']) {
+        const response = command(`/clankers agents ${action} helper ${name}${suffix}`);
+        assert.equal(response.ok, false);
+        assert.equal(response.output, `${name} requires a value.`);
+      }
+    }
+  }
+});
+
 const maxTurnsOptions = ['--max-turns', '--maxTurns'];
 const emptyValues = ['', '=', ' ""', ' "   "'];
 
