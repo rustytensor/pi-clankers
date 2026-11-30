@@ -1732,9 +1732,10 @@ function registerClankersControlTool(context: StructuralPiExtensionContext, cont
     },
     async execute(_toolCallId: string, params: unknown, signal?: AbortSignal) {
       const parsedAction = parseClankersControlToolParams(params);
+      const requested = (params as { action?: unknown } | null)?.action;
       const result = parsedAction.ok
         ? await control.execute(parsedAction.action, signal)
-        : controlError('status', 'invalid_request', parsedAction.message, control.getState().revision);
+        : controlError(isClankersControlActionName(requested) ? requested : 'status', 'invalid_request', parsedAction.message, control.getState().revision);
       return {
         content: [{ type: 'text', text: result.output ?? JSON.stringify(result.data ?? result.error ?? {}, null, 2) }],
         isError: !result.ok,

@@ -127,6 +127,14 @@ function registration(options: ClankersControlOptions = inertOptions) {
   return { owner, tool, commands, execute: (input: unknown) => Promise.resolve(tool!.execute!('help-regression', input, undefined, undefined, { hasUI: false, mode: 'print' })) };
 }
 
+test('tool validation errors retain the requested known action', async () => {
+  const { owner, execute } = registration();
+  try {
+    const action = 'workflows.recovery.inspect';
+    assert.equal(toolResult(await execute({ action }), true).action, action);
+  } finally { owner.dispose(); }
+});
+
 /** Inspect just the existing pure tool parser; never call a mutating dispatcher to
  * validate illustrative examples. The installed TS parser is already a dependency.
  * Keep this small whitelist fail-closed if parser dependencies change. */
