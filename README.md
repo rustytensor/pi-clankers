@@ -65,8 +65,12 @@ produce a new, cleanup-settled attempt with the expected report. The original
 unit stays unverified and its recorded history is preserved.
 
 This qualifies a read-only native workflow with a sealed loopback provider,
-not remote-provider settlement or recovery of coding and application approvals.
-A nonzero exit is not a pass.
+not remote-provider settlement. To test coding recovery, run
+`npm run gate:current-host:coding` (also accepts `-- --working-tree`). It
+interrupts the writer after a staging write, then requires separate fresh
+implementation and application approvals in each TUI. A filesystem watcher
+must see no project mutation before application approval and exactly one
+publication of the approved contents afterward. A nonzero exit is not a pass.
 
 The final JSON identifies the commit, archive SHA-256, running executable,
 worker SDK version, and result for each mode. For an uncommitted change use

@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.25] - 2026-12-01
+
+### Changed
+- Qualify interrupted coding recovery on compiled Pi 1.7.0, with independent evidence of no project writes before fresh application approval.
+
 ## [2.1.24] - 2026-12-01
 
 ### Changed
