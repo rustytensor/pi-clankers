@@ -87,7 +87,10 @@ function preparePackedLayout() {
     if (copied.has(source)) return copied.get(source);
     assert(copied.size < 256, 'Declared closure package ceiling');
     const meta = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
-    const target = join(closureRoot, sha(source).slice(0, 16)); copied.set(source, target);
+    // Preserve physical npm package names/ancestry for loaders that distinguish
+    // dependencies under node_modules from application source after realpath().
+    assert(/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(meta.name) && !meta.name.split('/').some(p => p === '.' || p === '..'));
+    const target = join(closureRoot, sha(source).slice(0, 16), 'node_modules', meta.name); copied.set(source, target);
     copyTree(source, target, source); inventory.push({ name: meta.name, version: meta.version, target: relative(root, target) });
     const deps = { ...meta.dependencies, ...meta.optionalDependencies, ...meta.peerDependencies };
     for (const name of Object.keys(deps)) {

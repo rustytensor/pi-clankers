@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.24] - 2026-12-01
+
+### Changed
+- Preserve physical npm package names under node_modules when staging the historical script closure so Jiti does not transform dependencies as application source. Keep the existing heap and closure limits.
+
 ## [2.1.23] - 2026-12-01
 
 ### Changed
