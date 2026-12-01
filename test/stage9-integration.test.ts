@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 // No heavy fixture imports, SDK loads, sockets or live child processes before this gate.
@@ -35,16 +35,32 @@ for (const mode of ['sdk', 'regular', 'fullscreen'] as const) {
     const sdk = required('CLANKERS_BACKGROUND_ACTIVITY_SDK_ROOT');
     const host = required('CLANKERS_BACKGROUND_ACTIVITY_HOST_ROOT');
     const guards = required('CLANKERS_BACKGROUND_ACTIVITY_GUARDS_ROOT');
-    const safety = await import(new URL('file://' + guards + '/host-fixture-safety.mjs').href);
-    const root = mkdtempSync('/tmp/clankers-stage9-' + mode + '-');
+    // The pinned candidate speaks the v1.1.21 /zerg protocol, NOT /clankers.
+    // Load its original reviewed driver, controller and observers together from
+    // a read-only release fixture directory. Never mix in checkout-era names.
+    const { createHash } = await import('node:crypto');
+    assert.equal(realpathSync(guards), guards);
+    for (const [name, digest] of Object.entries({
+      'host-fixture-safety.mjs': '1b161857d551b89c196b40736eb57ae48c8e68b59c194b1dd0ec0f2736378233',
+      'fixture-safety.mjs': '6c772fd52df2aa250b762d045b8470fd47f39941a989dfd8787353b46b1ccdce',
+      'stage9-activity-sdk-acceptance.mjs': '630d3b3fd8a508b87046537a344e76fe5a3f83128936b62d9a1b098a74c8e2d2',
+      'stage9-activity-host-pty.py': 'a007811c8dd61caa5f67bd169dc35e4c3a102aac5f25244bde566b3656553182',
+      'stage9-activity-host-fixture.ts': 'a5474ca9f8a555fc09463ddc6a06ea5663079072122f0616fe6550e38d4a22b1',
+    })) {
+      const file = join(guards, name), stat = lstatSync(file);
+      assert(stat.isFile() && stat.nlink === 1 && stat.size <= 262144);
+      assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'), digest, name);
+    }
+    const safety = await import(pathToFileURL(join(guards, 'host-fixture-safety.mjs')).href);
+    const root = mkdtempSync('/tmp/zerg-stage9-' + mode + '-');
     safety.assertAncestorIsolation(root);
     mkdirSync(join(root, 'work')); mkdirSync(join(root, 'evidence'));
     const st = lstatSync(root);
     writeFileSync(join(root, 'evidence/parent-approval.json'), JSON.stringify({
       guard: 'parent-approved', root, uid: st.uid, dev: st.dev, ino: st.ino,
     }), { flag: 'wx', mode: 0o600 });
-    const driver = fileURLToPath(new URL('./fixtures/stage9-activity-sdk-acceptance.mjs', import.meta.url));
-    const controller = fileURLToPath(new URL('./fixtures/stage9-activity-host-pty.py', import.meta.url));
+    const driver = join(guards, 'stage9-activity-sdk-acceptance.mjs');
+    const controller = join(guards, 'stage9-activity-host-pty.py');
     const child = safety.spawnOwnedController('/usr/bin/python3', [controller, root, '--driver',
       process.execPath, '--max-old-space-size=512', driver, root, mode, candidate, manifest, sdk, host, guards], root, 180_000);
     const chunks: Buffer[] = []; let bytes = 0;

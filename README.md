@@ -82,6 +82,29 @@ Requires Linux, bubblewrap with unprivileged namespaces, Python 3, Node/npm,
 tmux, and the compiled Pi installation at `/usr/bin/pi`. This gate does not
 certify visual quality or replace the separate historical acceptance suites.
 
+### Historical acceptance
+
+These are separate compatibility claims, not substitutes for the current-host
+gates. For the seven script/recovery checks, run the reviewed
+`test/workflow-{script-integration,recovery-acceptance}.test.ts` opt-ins with
+a disposable HOME. Install the genuine Pi 1.0.2 release under that HOME's
+`.pi/agent/install/releases/1.0.2`, not over the operator's installed Pi.
+For a bounded packed closure, provision the archived checkout's declared
+production dependencies (including the worker alias) in the same npm tree as
+the historical SDK, with the Pi 1.0.2 first-party packages pinned. Point the
+scratch checkout's `node_modules` there; do not relax the packer's resource
+limits to accommodate duplicate installations.
+
+For the three original Stage 9 checks, the pre-rename candidate and the
+observers must both speak the v1.1.21 protocol. After reviewing the fixture,
+run `python3 test/fixtures/stage9-restore-reviewed.py --parent-approved <full-tagged-commit-sha>`.
+This needs the original project Git objects, the referenced upstream Pi Git
+objects in `~/git/pi`, public npm access for provisioning, and Linux bubblewrap.
+It reconstructs the 61-file candidate and verifies the original manifest digest,
+provisions SDK 1.0.0 and host 1.0.4, then runs the original and selected release
+wrappers with read-only mounts and no external network. Evidence is retained in
+the temporary directory printed by the runner.
+
 ## Current scope and limits
 
 - **Execution:** native Pi SDK sessions remain the default and do not require tmux.

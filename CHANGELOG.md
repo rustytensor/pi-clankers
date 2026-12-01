@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.27] - 2026-12-01
+
+### Changed
+- Restore the original Stage 9 fixture protocol for the exact pre-rename candidate. Pin and verify all five observer/guard files before executing the historical SDK and TUI checks.
+
 ## [2.1.26] - 2026-12-01
 
 ### Changed
