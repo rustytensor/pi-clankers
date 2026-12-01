@@ -55,6 +55,18 @@ def serve(work):
 def recovery(mode):
     work = Path('/tmp') / (mode + '-recovery')
     work.mkdir()
+    # Compiled Pi resolves its Node interpreter on PATH. Observe compiler
+    # launches at that process boundary, then exec the real Node unchanged.
+    observer = work / 'bin'
+    observer.mkdir()
+    launches = work / 'compiler-launches'
+    launches.touch()
+    node = observer / 'node'
+    node.write_text('#!/bin/sh\nfor arg do\n'
+                    '  case "$arg" in */workflow-script-compiler.mjs) '
+                    f'echo "$$" >> "{launches}" || exit 1; break;; esac\n'
+                    'done\nexec /usr/bin/node "$@"\n')
+    node.chmod(0o700)
     with subprocess.Popen([sys.executable, __file__, '--provider', str(work)]) as provider:
         try:
             deadline = time.monotonic() + 5
@@ -75,7 +87,11 @@ def recovery(mode):
             ref, = json.loads(checkpoint)['state']['agents'][held['native']['runId']]['metadata']['nativeSessions']
             assert ref['memberRunId'] == held['native']['runId'] and ref['parentRunId'] == held['native']['runId']
             assert ref['piSessionId'] and ref['sessionFile']
+            authored = launches.read_bytes()
+            assert re.fullmatch(rb'[1-9][0-9]*\n', authored), 'expected one real compiler launch during save'
             recovered = exercise(mode, restart='recover')
+            assert launches.read_bytes() == authored, 'recovery inspection launched the workflow compiler'
+            recovered['compilerLaunches'] = 0
             assert recovered['workflowRunId'] == original['workflowRunId'] and recovered['native'] == held['native']
             assert recovered['sourceHash'] == old['definition']['authoring']['sourceHash']
             assert (work / 'state.json').read_bytes() == checkpoint, 'inspection rewrote the interrupted snapshot'
@@ -107,6 +123,8 @@ def exercise(mode, discovery=False, restart=None, binding=None):
     agent = work / 'agent'
     agent.mkdir(exist_ok=bool(restart))
     env = dict(os.environ, PI_CODING_AGENT_DIR=str(agent))
+    if restart:
+        env['PATH'] = str(work / 'bin') + ':' + env['PATH']
     if binding is not None:
         assert restart == 'authorize'
         checkpoint = (work / 'state.json').read_bytes()

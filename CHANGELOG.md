@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.22] - 2026-12-01
+
+### Changed
+- Count workflow compiler launches across the compiled host recovery inspection, with a real script save as a positive control.
+
 ## [2.1.21] - 2026-12-01
 
 ### Added
