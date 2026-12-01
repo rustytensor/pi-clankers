@@ -4,6 +4,16 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root=$(mktemp -d /tmp/clankers-current-host.XXXXXXXX)
 trap 'rm -rf -- "$root"' EXIT
+# Choose the test driver, not the host. Both paths pack the same commit.
+driver=current-host-pty.py
+probe=current-host-probe.mjs
+mounted_probe=probe.mjs
+if [[ ${1:-} == --multi ]]; then
+  driver=current-host-multi-pty.py
+  probe=current-host-multi-probe.mjs
+  mounted_probe=multi-probe.mjs
+  shift
+fi
 case "${1:-}" in
   '') commit=$(git rev-parse HEAD)
       mkdir "$root/source"
@@ -26,8 +36,8 @@ sha=$(sha256sum "$root/$archive" | cut -d' ' -f1)
 timeout -k 5 200 bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
   --proc /proc --dev /dev --tmpfs /tmp --dir /gate --ro-bind "$root/package" /gate/package \
-  --ro-bind "$PWD/test/fixtures/current-host-probe.mjs" /gate/probe.mjs \
-  --ro-bind "$PWD/test/fixtures/current-host-pty.py" /gate/driver.py \
+  --ro-bind "$PWD/test/fixtures/$probe" "/gate/$mounted_probe" \
+  --ro-bind "$PWD/test/fixtures/$driver" /gate/driver.py \
   --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv TERM xterm-256color \
   --setenv HOME /tmp/home --setenv PI_OFFLINE 1 --setenv PI_SKIP_VERSION_CHECK 1 \
   --setenv PI_TELEMETRY 0 --chdir /tmp -- /usr/bin/python3 /gate/driver.py "$commit" "$sha"

@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.26] - 2026-12-01
+
+### Changed
+- Exercise interrupted fanout and repeat recovery on both compiled Pi TUIs; independently check bounded addresses, actual admissions, results and retained source history.
+
 ## [2.1.25] - 2026-12-01
 
 ### Changed

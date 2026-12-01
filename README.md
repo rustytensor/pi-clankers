@@ -65,7 +65,10 @@ produce a new, cleanup-settled attempt with the expected report. The original
 unit stays unverified and its recorded history is preserved.
 
 This qualifies a read-only native workflow with a sealed loopback provider,
-not remote-provider settlement. To test coding recovery, run
+not remote-provider settlement. `npm run gate:current-host:multi` tests fanout
+and repeat recovery in both TUIs: it compares the authorized addresses with
+actual provider calls, admissions, results, and the retained source history.
+To test coding recovery, run
 `npm run gate:current-host:coding` (also accepts `-- --working-tree`). It
 interrupts the writer after a staging write, then requires separate fresh
 implementation and application approvals in each TUI. A filesystem watcher
