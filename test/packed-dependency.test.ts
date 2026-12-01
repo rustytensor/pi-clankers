@@ -5,7 +5,17 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 // @ts-expect-error JavaScript-only acceptance fixture
-import { locatePackage } from './fixtures/locate-packed-package.mjs';
+import { locatePackage, packedFilename } from './fixtures/locate-packed-package.mjs';
+
+test('pack accepts one exact archive record from npm 11 or 12, never a different package or path', () => {
+  const meta = { name:'pi-clankers', version:'1.2.3' };
+  const record = { ...meta, filename:'pi-clankers-1.2.3.tgz' };
+  for (const output of [[record], { [meta.name]: record }]) assert.equal(packedFilename(JSON.stringify(output), meta), record.filename);
+  for (const output of [[], [record,record], { other:record }, { [meta.name]:record, other:record },
+    [{ ...record, name:'other' }], [{ ...record, version:'other' }], [{ ...record, filename:'../outside.tgz' }]]) {
+    assert.throws(() => packedFilename(JSON.stringify(output), meta));
+  }
+});
 
 test('packed closure resolves the installed worker SDK by its declared npm alias', () => {
   const repo = fileURLToPath(new URL('../', import.meta.url));

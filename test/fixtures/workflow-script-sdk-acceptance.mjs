@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { locatePackage } from './locate-packed-package.mjs';
+import { locatePackage, packedFilename } from './locate-packed-package.mjs';
 import { createRequire } from 'node:module';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -51,10 +51,9 @@ function preparePackedLayout() {
   const pack = join(root, 'pack'); mkdirSync(pack);
   const result = spawnSync('/usr/bin/npm', ['pack', '--ignore-scripts', '--offline', '--json', '--cache', join(root, 'tmp/npm-cache'), '--pack-destination', pack], { cwd: sourceRoot, env, timeout: 30_000, maxBuffer: 131072, encoding: 'utf8' });
   assert.equal(result.status, 0, String(result.error ?? result.stderr));
-  const info = JSON.parse(result.stdout); assert.equal(info.length, 1);
-  assert(/^[A-Za-z0-9_.-]+\.tgz$/.test(info[0].filename));
+  const filename = packedFilename(result.stdout, metadataBefore);
   const packagePath = join(root, 'layout/node_modules/pi-clankers'); mkdirSync(packagePath, { recursive: true });
-  const tar = spawnSync('/usr/bin/tar', ['-xzf', join(pack, info[0].filename), '--strip-components=1', '-C', packagePath], { env, timeout: 10_000, maxBuffer: 4096, encoding: 'utf8' });
+  const tar = spawnSync('/usr/bin/tar', ['-xzf', join(pack, filename), '--strip-components=1', '-C', packagePath], { env, timeout: 10_000, maxBuffer: 4096, encoding: 'utf8' });
   assert.equal(tar.status, 0, String(tar.error ?? tar.stderr));
   const metadata = JSON.parse(readFileSync(join(packagePath, 'package.json'), 'utf8'));
   assert.equal(metadata.dependencies?.typescript, '5.9.3', 'Parser MUST be pinned declared runtime dependency; parent handles metadata');
@@ -104,7 +103,7 @@ function preparePackedLayout() {
   }
   moduleRoot = packagePath; piPackage = join(packagePath, 'node_modules/@earendil-works/pi-coding-agent');
   assert.equal(JSON.parse(readFileSync(join(packagePath, 'node_modules/typescript/package.json'), 'utf8')).version, '5.9.3');
-  put('package-layout.json', { ok: true, archive: info[0].filename, archiveHash: sha(readFileSync(join(pack, info[0].filename))), moduleRoot: relative(root, moduleRoot), inventory, bytes, files, noCheckoutFallback: true, hostLoader: 'declared Pi runtime jiti, not checkout tsx' });
+  put('package-layout.json', { ok: true, archive: filename, archiveHash: sha(readFileSync(join(pack, filename))), moduleRoot: relative(root, moduleRoot), inventory, bytes, files, noCheckoutFallback: true, hostLoader: 'declared Pi runtime jiti, not checkout tsx' });
 }
 
 const counts = { refine: 0, assess: 0 };

@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.23] - 2026-12-01
+
+### Changed
+- Recognize the npm 12 pack JSON record in the isolated historical script test, while still accepting npm 11 and requiring exactly one matching archive.
+
 ## [2.1.22] - 2026-12-01
 
 ### Changed

@@ -3,6 +3,19 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'nod
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
+// npm <=11 returns a one-element array. npm 12 keys the record by name.
+export function packedFilename(stdout, expected) {
+  const output = JSON.parse(stdout);
+  if (!Array.isArray(output)) assert.deepEqual(Object.keys(output), [expected.name]);
+  const records = Object.values(output);
+  assert.equal(records.length, 1);
+  const [{ name, version, filename }] = records;
+  assert.equal(name, expected.name);
+  assert.equal(version, expected.version);
+  assert(typeof filename === 'string' && /^[A-Za-z0-9_.-]+\.tgz$/.test(filename));
+  return filename;
+}
+
 export function locatePackage(base, name, optional = false) {
   // Discover metadata, not an entry point: ESM-only exports need no require main.
   assert(/^(?:@[A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+$/.test(name) && name !== '.' && name !== '..');
