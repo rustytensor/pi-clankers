@@ -209,13 +209,14 @@ def exercise(mode, discovery=False, restart=None, binding=None):
                     os.write(fd, data)
                 send('/clankers workflows monitor ' + original)
                 wait_for('source monitor', lambda: rendered('clankers workflows', original + ' · attempt 1'))
-                key(b'n')
-                wait_for('recommendation', lambda: rendered('RECOMMENDATION ONLY'))
-                key(b's')
                 fingerprint = plan['fingerprint']
                 rerun = 'Exact rerun selections: ' + json.dumps([binding['unitId']])
-                wait_for('exact selections', lambda: rendered('Prepared proof source ' + original,
-                         fingerprint, 'Exact reuse selections: []', rerun))
+                def prepare():
+                    key(b'n')
+                    wait_for('recommendation', lambda: rendered('RECOMMENDATION ONLY'))
+                    key(b's')
+                    wait_for('exact selections', lambda: rendered('Prepared proof source ' + original,
+                             fingerprint, 'Exact reuse selections: []', rerun))
                 def arm():
                     nonlocal tail
                     key(b'a')
@@ -228,10 +229,21 @@ def exercise(mode, discovery=False, restart=None, binding=None):
                     wait_for('exact armed proof', lambda: rendered('CONFIRM source ' + original,
                              'Exact fingerprint: ' + fingerprint, 'Exact reuse selections: []', rerun))
                     no_work()
+                prepare()
                 arm()
                 key(b'q')
                 wait_for('withdrawn confirmation', lambda: rendered('Recovery confirmation cancelled'))
                 no_work()
+                arm()
+                key(b'\x1b[B')
+                wait_for('revoked proof after Down', lambda: rendered('Navigation invalidated recovery confirmation'))
+                no_work()
+                key(b'\r')
+                # Wait for the ordinary navigation caused by *this* Enter.
+                # Merely sampling the snapshot after writing the key races Pi.
+                wait_for('unarmed Enter navigated', lambda: rendered('clankers workflows · result'))
+                no_work()
+                prepare()
                 arm()
                 (work / 'confirming').touch()
                 key(b'\r')
@@ -257,7 +269,7 @@ def exercise(mode, discovery=False, restart=None, binding=None):
                 assert all(binding['native'][k] != unit['native'][k] for k in ('runId', 'taskId'))
                 key(b'\x03')
                 evidence = dict(workflowRunId=new['workflowRunId'], recoveryOf=original,
-                                fingerprint=fingerprint, report=new['report'], cleanupSettled=True)
+                                navigationRevoked=True, fingerprint=fingerprint, report=new['report'], cleanupSettled=True)
         elif discovery:
             wait_for('host startup for package discovery', lambda: read('ready'))
             assert os.path.realpath(f'/proc/{pid}/exe') == '/usr/lib/pi-coding-agent/pi'

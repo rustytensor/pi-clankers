@@ -56,8 +56,10 @@ unit to remain unverified, with unchanged snapshot bytes, no new provider
 request and ordinary resume/retry refused. After matching the held client socket
 to the reaped host and observing provider EOF, the driver supplies evidence for
 that one native operation to a separate fresh host. In the real workflow monitor
-it checks the exact source, fingerprint and rerun selection; arming and then
-cancelling must start nothing. Only a separately confirmed selection may
+it checks the exact source, fingerprint and rerun selection. After arming,
+`q` cancels; Down revokes confirmation and Enter navigates without starting
+work. Both paths must leave the snapshot and request count unchanged.
+Only a separately confirmed selection may
 produce a new, cleanup-settled attempt with the expected report. The original
 unit stays unverified and its recorded history is preserved.
 
