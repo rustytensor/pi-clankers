@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.20] - 2026-12-01
+
+### Added
+- The current-host gate now exercises operator-authorized native recovery on Pi 1.7.0 in both TUIs, including dismissed confirmation, exact settlement evidence, and a distinct completed child attempt.
+
 ## [2.1.19] - 2026-11-30
 
 ### Fixed

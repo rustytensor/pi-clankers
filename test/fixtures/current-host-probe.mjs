@@ -1,6 +1,7 @@
 // Loaded only by the isolated compiled-host PTY gate. Use the public package
 // entry with opt-in persistence; no replacement command handler or fake UI.
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
@@ -16,7 +17,12 @@ function record(key, data) {
 }
 
 export default function probe(pi) {
-  const owner = register(pi, { persistence: { enabled: true, snapshotFile: process.cwd() + '/state.json' }, recovery: { enabled: true } });
+  // Only the fresh positive-case process receives the driver's attestation,
+  // via execve after the old PID is reaped and its one held stream closed.
+  const binding = process.env.GATE_SETTLED_NATIVE && JSON.parse(process.env.GATE_SETTLED_NATIVE);
+  const inspectNativeSettlement = request => binding && isDeepStrictEqual(request, binding) ? 'settled' : 'unknown';
+  const owner = register(pi, { persistence: { enabled: true, snapshotFile: process.cwd() + '/state.json' },
+    recovery: { enabled: true, ...(binding ? { inspectNativeSettlement } : {}) } });
   pi.on('session_start', (event, ctx) => {
     assert.equal(ctx.mode, 'tui');
     assert(ctx.hasUI && process.stdin.isTTY && process.stdout.isTTY);
@@ -51,11 +57,34 @@ export default function probe(pi) {
       await execute({action:'workflows.recovery.inspect', workflowRunId});
       const {assessment} = await execute({action:'workflows.recovery.prepare', workflowRunId});
       assert(assessment.blocked.some(reason => reason.includes('native-settlement-unknown')), JSON.stringify(assessment));
+      const exact = await execute({action:'workflows.recovery.prepare', workflowRunId,
+        selections:{reuseUnitIds:[], rerunUnitIds:[unit.id]}});
+      assert.equal(exact.assessment.plan.status, 'blocked');
+      assert(exact.assessment.blocked.some(reason => reason.includes('native-settlement-unknown')));
       for (const action of ['workflows.resume','workflows.retry']) assert.equal((await owner.control.execute({action, workflowRunId})).ok, false);
       assert.deepEqual(owner.control.workflowApprovals.inspect(), []);
       assert.equal(runs().length, 1);
       record('recovered', {workflowRunId, status:recovered.status, native:unit.native, sourceHash:recovered.definition.authoring.sourceHash, cleanupSettled:false, noReplay:true});
     } catch (err) { record('recovered', {error:String(err)}); }
+  } });
+  pi.registerCommand('gate-plan', { description: 'Inspect the exact positive recovery case; never authorize', async handler() {
+    try {
+      assert(binding);
+      for (const key of Object.keys(binding)) assert.equal(inspectNativeSettlement({...binding, [key]: null}), 'unknown');
+      assert.equal(inspectNativeSettlement({...binding, native:{...binding.native, taskId:'different'}}), 'unknown');
+      const { workflowRunId } = binding;
+      const source = owner.control.getState().extensions.workflows.runs.find(run => run.workflowRunId === workflowRunId);
+      assert(source.recovered && !source.cleanupSettled && source.status === 'needs-attention');
+      const prepare = selections => execute({action:'workflows.recovery.prepare', workflowRunId, ...(selections && { selections })});
+      const suggested = (await prepare()).assessment;
+      const selections = suggested.plan.recommendedSelections;
+      assert.deepEqual(selections, { reuseUnitIds: [], rerunUnitIds: [binding.unitId] });
+      const prepared = (await prepare(selections)).assessment;
+      assert.equal(prepared.plan.status, 'prepared', JSON.stringify(prepared.blocked));
+      assert.notEqual(prepared.fingerprint, suggested.fingerprint);
+      record('plan', { fingerprint:prepared.fingerprint, selections, workflowRunId,
+        history:{ steps:source.steps, original:source.recoveryOriginal, operations:source.recovery.operations } });
+    } catch (err) { record('plan', {error:String(err)}); }
   } });
   pi.registerCommand('gate-script', { description: 'Compile, save and run a bounded aggregate script', async handler() {
     try {

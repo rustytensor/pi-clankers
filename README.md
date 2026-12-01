@@ -53,8 +53,16 @@ available to the host. A separate crash test waits for a native workflow's
 loopback stream and visible background activity, kills and reaps its Pi process,
 then launches a fresh Pi against the same snapshot. It requires the original
 unit to remain unverified, with unchanged snapshot bytes, no new provider
-request and ordinary resume/retry refused. This tests recovery inspection
-without trusted settlement evidence, not authorization of a new recovery run.
+request and ordinary resume/retry refused. After matching the held client socket
+to the reaped host and observing provider EOF, the driver supplies evidence for
+that one native operation to a separate fresh host. In the real workflow monitor
+it checks the exact source, fingerprint and rerun selection; arming and then
+cancelling must start nothing. Only a separately confirmed selection may
+produce a new, cleanup-settled attempt with the expected report. The original
+unit stays unverified and its recorded history is preserved.
+
+This qualifies a read-only native workflow with a sealed loopback provider,
+not remote-provider settlement or recovery of coding and application approvals.
 A nonzero exit is not a pass.
 
 The final JSON identifies the commit, archive SHA-256, running executable,
